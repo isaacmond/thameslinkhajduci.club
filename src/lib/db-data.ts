@@ -42,9 +42,11 @@ export async function loadClubData(db: Db = getDb()): Promise<ClubData> {
       const apps = (appsByMatch.get(m.id) ?? []).filter((a) => a.played || a.goals > 0 || a.assists > 0).sort((a, b) => (order.get(a.player) ?? 1e9) - (order.get(b.player) ?? 1e9) || a.player.localeCompare(b.player));
       const playersInGame = m.playersInGame ?? apps.filter((a) => a.played || a.goals > 0).length + m.ringers;
       const matchCost = num(m.matchCost);
-      const costPerPlayer = playersInGame > 0 ? matchCost / playersInGame : 0;
+      // A bill set by hand (a friendly) replaces the head count: exactly those players pay, in equal shares, whether or not they played.
+      const billed = m.billed ?? null, charged = new Set(billed ?? []);
+      const costPerPlayer = billed ? (billed.length ? matchCost / billed.length : 0) : playersInGame > 0 ? matchCost / playersInGame : 0;
       // Ringers are a head count, not names: heads on the pitch for the split who pay nothing; their share is the levy on the regulars (set below, once every season is in).
-      const lineup: PlayerMatchLine[] = apps.map((a) => ({ player: a.player, played: a.played || a.goals > 0, goals: a.goals, assists: a.assists, cost: a.played ? costPerPlayer : 0 }));
+      const lineup: PlayerMatchLine[] = apps.map((a) => ({ player: a.player, played: a.played || a.goals > 0, goals: a.goals, assists: a.assists, cost: (billed ? charged.has(a.player) : a.played) ? costPerPlayer : 0 }));
       const og = m.ourGoals, tg = m.theirGoals;
       const played = og !== null && tg !== null;
       const goalsLogged = lineup.reduce((t, l) => t + l.goals, m.ringerGoals), assistsLogged = lineup.reduce((t, l) => t + l.assists, m.ringerAssists);
@@ -53,7 +55,7 @@ export async function loadClubData(db: Db = getDb()): Promise<ClubData> {
         ourGoals: og, theirGoals: tg, result: resultOf(og, tg), played, motm: m.motm, comment: m.comment,
         type: m.type ?? (isFriendlies ? "Friendly" : null), countsForRecords: !m.type && !isFriendlies,
         scorersRecorded: og === 0 || goalsLogged > 0, assistsRecorded: og === 0 || assistsLogged > 0,
-        matchCost, playersInGame, costPerPlayer, lineup, ringers: m.ringers, ringerGoals: m.ringerGoals, ringerAssists: m.ringerAssists, levy: null,
+        matchCost, playersInGame, costPerPlayer, lineup, ringers: m.ringers, ringerGoals: m.ringerGoals, ringerAssists: m.ringerAssists, levy: null, billed, paidBy: m.paidBy ?? null,
       };
     });
     const perPlayer = new Map<string, { apps: number; goals: number }>();
@@ -79,6 +81,7 @@ export async function loadClubData(db: Db = getDb()): Promise<ClubData> {
   const row = (player: string) => { let r = rows.get(player); if (!r) { r = { player, charges: {}, totalCharged: 0, paid: 0, balance: 0, pitchCovered: 0 }; rows.set(player, r); } return r; };
   for (const s of tracked) if (s.id !== "FR") for (const p of s.players) row(p).charges[s.id] = row(p).charges[s.id] ?? 0;
   for (const s of tracked) for (const m of s.matches) if (m.played) {
+    if (m.billed) { for (const p of m.billed) { const r = row(p); r.charges[s.id] = (r.charges[s.id] ?? 0) + m.costPerPlayer; } continue; }
     for (const l of m.lineup) if (l.cost > 0) { const r = row(l.player); r.charges[s.id] = (r.charges[s.id] ?? 0) + l.cost; }
     if (m.levy) for (const p of m.levy.payers) { const r = row(p); r.charges[s.id] = (r.charges[s.id] ?? 0) + m.levy.each; }
   }

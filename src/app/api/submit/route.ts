@@ -6,10 +6,10 @@ import { londonToday } from "@/lib/time";
 import { emailSubmission } from "@/lib/notify";
 import { log } from "@/lib/log";
 import { currentMember } from "@/lib/auth";
-import { queueSubmission, type ScoreChange } from "@/lib/writes";
+import { queueSubmission, type NewFriendly } from "@/lib/writes";
 import { applyChange } from "@/lib/apply";
 import { afterScoreRecorded, markBallotsSent, sendHeldBallots, type HeldBallot, type OpenResult } from "@/lib/motm-polls";
-import { buildPaymentMessage, buildPlayerMessage, buildScoreMessage, clean, originAllowed, validatePayment, validatePlayer, validateScore, type Built, type Kind, type Rejected } from "@/lib/submissions";
+import { buildPaymentMessage, buildPlayerMessage, buildScoreMessage, clean, isFriendly, NEW_FRIENDLY, originAllowed, validateBill, validateFriendly, validatePayment, validatePlayer, validateScore, type Bill, type Built, type Kind, type Rejected } from "@/lib/submissions";
 import { SITE_URL } from "@/lib/config";
 import { levyShare, regularsFor, ringerLevy } from "@/lib/ringers";
 import type { ClubData } from "@/lib/types";
@@ -41,12 +41,36 @@ const currentSeason = (data: ClubData) => data.seasons.find((s) => s.isCurrent) 
 const fullRoster = (data: ClubData) => [...new Set([...data.players.map((p) => p.name), ...(currentSeason(data)?.players ?? [])])];
 
 function buildScore(body: Body, data: ClubData): Built | Rejected {
+  const when = (date: string | null) => fmtDate(date, { weekday: "short", day: "numeric", month: "short" });
+  const everyone = fullRoster(data);
+  // A friendly that is not on the fixture list yet: it is added with its result. The same date and opponent sent again is a correction to the one already there.
+  if (body.match === NEW_FRIENDLY) {
+    const f = validateFriendly(body, londonToday());
+    if (!f.ok) return { error: f.error };
+    const friendlies = data.friendlies?.matches ?? [];
+    const existing = friendlies.find((x) => x.date === f.value.date && x.opponent.trim().toLowerCase() === f.value.opponent.toLowerCase());
+    const v = validateScore(body, (n) => everyone.includes(n));
+    if (!v.ok) return { error: v.error };
+    const bill = validateBill(body, everyone);
+    if (!bill.ok) return { error: bill.error };
+    const friendly: NewFriendly | null = existing ? null : f.value;
+    const fixture = existing ?? { id: "", seasonId: "FR", gw: Math.max(0, ...friendlies.map((x) => x.gw)) + 1, opponent: f.value.opponent, date: f.value.date, played: false };
+    return buildScoreMessage(v.value, fixture, when(f.value.date), null, { bill: bill.value, friendly });
+  }
   const m = data.matches.find((x) => x.id === body.match);
   if (!m) return { error: "Pick a fixture from the list." };
   const roster = new Set(data.players.map((p) => p.name));
   const seasonRoster = new Set((m.seasonId === "FR" ? data.friendlies : data.seasons.find((s) => s.id === m.seasonId))?.players ?? []);
   const v = validateScore(body, (n) => roster.has(n) || seasonRoster.has(n));
   if (!v.ok) return { error: v.error };
+  // A friendly's bill is set by hand: the pitch cost, who shares it and who paid. A request without one leaves the fixture's bill as it is.
+  let bill: Bill | null = null;
+  if (isFriendly(m) && !v.value.forfeit && (body.matchCost !== undefined || body.billed !== undefined || body.paidBy !== undefined)) {
+    const b = validateBill(body, [...new Set([...everyone, ...seasonRoster])]);
+    if (!b.ok) return { error: b.error };
+    bill = b.value;
+  }
+  if (bill) return buildScoreMessage(v.value, m, when(m.date), null, { bill });
   // Ringers: say up front whose pitch money this lands on, worked out the way the records will once the score is in.
   let levy: string | null = null;
   if (v.value.ringers && m.matchCost > 0) {
@@ -56,7 +80,7 @@ function buildScore(body: Body, data: ClubData): Built | Rejected {
     const l = ringerLevy(after, regularsFor(after, counted));
     if (l) levy = levyShare(l, fmtMoney);
   }
-  return buildScoreMessage(v.value, m, fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" }), levy);
+  return buildScoreMessage(v.value, m, when(m.date), levy);
 }
 function buildPayment(body: Body, data: ClubData): Built | Rejected {
   const current = currentSeason(data);
@@ -99,15 +123,15 @@ export async function POST(req: Request) {
   const willEmail = canNotify && Boolean(process.env.RESEND_API_KEY) && adminTo.length > 0;
 
   let applied = false, queued = false, queueId: number | null = null, applyError: string | null = null, motm: string | null = null;
-  let held: HeldBallot[] = [], pollResult: OpenResult | null = null;
+  let held: HeldBallot[] = [], pollResult: OpenResult | null = null, matchId: string | null = null;
   if (dbConfigured()) {
     try {
       if (member) {
-        await applyChange(built, `${member.member.player} <${member.email}>`); applied = true; log("submit.applied", { kind, player: member.member.player });
+        matchId = await applyChange(built, `${member.member.player} <${member.email}>`); applied = true; log("submit.applied", { kind, player: member.member.player });
         // A league result opens the man-of-the-match vote: everyone who played gets a ballot by email. Best effort: the score is in whatever happens here.
-        if (kind === "score") {
+        if (kind === "score" && matchId) {
           try {
-            const r = await afterScoreRecorded((built.change as ScoreChange).matchId, member.member.player, undefined, willEmail ? adminTo : []);
+            const r = await afterScoreRecorded(matchId, member.member.player, undefined, willEmail ? adminTo : []);
             motm = r.message; held = r.sent.held; pollResult = r.result;
           } catch (err) { console.error("motm poll:", err); motm = "Man-of-the-match ballots could not be sent; the admin can open the vote from the admin page."; }
         }
@@ -137,5 +161,5 @@ export async function POST(req: Request) {
     if (emailed) await markBallotsSent(held.map((h) => h.token)).catch((err) => console.error("motm mark:", err));
     else { const r = await sendHeldBallots(pollResult, held).catch(() => null); log("motm.held.fallback", { sent: r?.sent.length ?? 0, failed: r?.failed.length ?? held.length }); }
   }
-  return NextResponse.json({ ok: true, kind, sent: emailed || hooked, emailed, applied, appliedBy: applied ? member!.member.player : null, queued, applyError, throttled: !canNotify, motm, summary: built.summary, text });
+  return NextResponse.json({ ok: true, kind, sent: emailed || hooked, emailed, applied, appliedBy: applied ? member!.member.player : null, queued, applyError, throttled: !canNotify, motm, matchId, summary: built.summary, text });
 }

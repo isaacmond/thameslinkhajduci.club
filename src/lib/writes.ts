@@ -9,8 +9,11 @@ import { slugify } from "./slug";
 /**
  * `forfeit`: we did not play (turned up late, too few of us). The score is whatever the league awarded, `played` is who pays for the pitch, and the fixture is typed Forfeit so nothing counts.
  * `ringers`: how many outside players were borrowed for the night, with `ringerGoals`/`ringerAssists` what they scored and set up. A count, never names: they are heads for the pitch split, pay nothing, and their share is levied on the regulars.
+ * `friendly`: a friendly that is not on the fixture list yet. It is added to the friendlies (and `matchId` is ignored) before the result is written.
+ * `matchCost`, `billed`, `paidBy`: a friendly's bill, set by hand: what the pitch cost, exactly who shares it, and who paid up front. Left out, the fixture keeps what it has.
  */
-export type ScoreChange = { matchId: string; ours: number; theirs: number; scorers: Record<string, number>; assists: Record<string, number>; played: string[]; motm: string | null; comment: string | null; forfeit?: boolean; ringers?: number; ringerGoals?: number; ringerAssists?: number };
+export type NewFriendly = { date: string; kickOff: string | null; opponent: string };
+export type ScoreChange = { matchId: string; ours: number; theirs: number; scorers: Record<string, number>; assists: Record<string, number>; played: string[]; motm: string | null; comment: string | null; forfeit?: boolean; ringers?: number; ringerGoals?: number; ringerAssists?: number; friendly?: NewFriendly; matchCost?: number; billed?: string[] | null; paidBy?: string | null };
 export type PaymentChange = { player: string; to: string | null; amount: number; date: string; note: string };
 export type PlayerChange = { name: string; nickname: string; positions: string[]; shirt: number | null; photo: string; seasonId: string | null };
 export type ProfileChange = { nickname?: string; positions?: string[]; shirt?: number | null; photo?: string | null; bio?: string };
@@ -45,9 +48,10 @@ async function ensureOnRoster(db: Db, seasonId: string, names: string[], by: str
  * A forfeit has no scorers or MOTM; its "line-up" is the players charged for the pitch, and the fixture is typed Forfeit.
  * A real score sent for a fixture typed Forfeit lifts the forfeit (the game was played after all); other types are left alone.
  */
-export async function recordScore(c: ScoreChange, by: string, db: Db = getDb()) {
-  const [m] = await db.select({ id: schema.matches.id, seasonId: schema.matches.seasonId, type: schema.matches.type }).from(schema.matches).where(eq(schema.matches.id, c.matchId));
-  if (!m) throw new Error(`No fixture ${c.matchId}`);
+export async function recordScore(c: ScoreChange, by: string, db: Db = getDb()): Promise<string> {
+  const matchId = c.friendly ? await ensureFriendly(db, c.friendly, by) : c.matchId;
+  const [m] = await db.select({ id: schema.matches.id, seasonId: schema.matches.seasonId, type: schema.matches.type }).from(schema.matches).where(eq(schema.matches.id, matchId));
+  if (!m) throw new Error(`No fixture ${matchId}`);
   const forfeit = c.forfeit === true;
   const scorers = forfeit ? {} : c.scorers, assists = forfeit ? {} : c.assists, motm = forfeit ? null : c.motm;
   // A forfeit has no ringers: nobody played.
@@ -55,13 +59,32 @@ export async function recordScore(c: ScoreChange, by: string, db: Db = getDb()) 
   const ringerGoals = ringers ? c.ringerGoals ?? 0 : 0, ringerAssists = ringers ? c.ringerAssists ?? 0 : 0;
   const names = [...new Set([...c.played, ...Object.keys(scorers), ...Object.keys(assists), ...(motm ? [motm] : [])])];
   await ensureOnRoster(db, m.seasonId, names, by);
-  const lines = names.map((player) => ({ matchId: c.matchId, player, played: c.played.includes(player) || (scorers[player] ?? 0) > 0, goals: scorers[player] ?? 0, assists: assists[player] ?? 0 })).filter((l) => l.played || l.goals || l.assists);
+  if (c.billed?.length) await ensurePlayers(db, c.billed, by);
+  // The bill is only touched when the change carries one, so a league result leaves the fixture's pitch cost alone.
+  const bill = { ...(c.matchCost !== undefined ? { matchCost: c.matchCost.toFixed(2) } : {}), ...(c.billed !== undefined ? { billed: c.billed === null ? null : [...new Set(c.billed)] } : {}), ...(c.paidBy !== undefined ? { paidBy: c.paidBy } : {}) };
+  const lines = names.map((player) => ({ matchId, player, played: c.played.includes(player) || (scorers[player] ?? 0) > 0, goals: scorers[player] ?? 0, assists: assists[player] ?? 0 })).filter((l) => l.played || l.goals || l.assists);
   const type = forfeit ? "Forfeit" : /^forfeit$/i.test(m.type ?? "") ? null : m.type;
   await atomic(db, [
-    db.update(schema.matches).set({ ourGoals: c.ours, theirGoals: c.theirs, motm, comment: c.comment, type, ringers, ringerGoals, ringerAssists, updatedAt: new Date(), updatedBy: by }).where(eq(schema.matches.id, c.matchId)),
-    db.delete(schema.appearances).where(eq(schema.appearances.matchId, c.matchId)),
+    db.update(schema.matches).set({ ourGoals: c.ours, theirGoals: c.theirs, motm, comment: c.comment, type, ringers, ringerGoals, ringerAssists, ...bill, updatedAt: new Date(), updatedBy: by }).where(eq(schema.matches.id, matchId)),
+    db.delete(schema.appearances).where(eq(schema.appearances.matchId, matchId)),
     ...(lines.length ? [db.insert(schema.appearances).values(lines)] : []),
   ]);
+  return matchId;
+}
+
+/**
+ * The fixture for a friendly that was never on the list: the next "Friendly N" in the FR season, which is created the first
+ * time it is needed. Sent twice (a correction, a double tap), the same date and opponent land on the same fixture.
+ */
+async function ensureFriendly(db: Db, f: NewFriendly, by: string): Promise<string> {
+  await db.insert(schema.seasons).values({ id: "FR", number: 0, title: "Friendlies" }).onConflictDoNothing();
+  const rows = await db.select({ id: schema.matches.id, gw: schema.matches.gw, date: schema.matches.date, opponent: schema.matches.opponent }).from(schema.matches).where(eq(schema.matches.seasonId, "FR"));
+  const same = rows.find((r) => r.date === f.date && r.opponent.trim().toLowerCase() === f.opponent.trim().toLowerCase());
+  if (same) return same.id;
+  const gw = Math.max(0, ...rows.map((r) => r.gw)) + 1;
+  const id = `fr-gw${gw}`;
+  await db.insert(schema.matches).values({ id, seasonId: "FR", gw, date: f.date, kickOff: f.kickOff, opponent: f.opponent, updatedBy: by });
+  return id;
 }
 
 export async function recordPayment(c: PaymentChange, by: string, db: Db = getDb()) {
@@ -106,6 +129,8 @@ export async function renamePlayer(from: string, to: string, by: string, db: Db 
     db.update(schema.payments).set({ paidTo: name }).where(eq(schema.payments.paidTo, from)),
     db.update(schema.members).set({ player: name }).where(eq(schema.members.player, from)),
     db.update(schema.matches).set({ motm: name }).where(eq(schema.matches.motm, from)),
+    db.update(schema.matches).set({ paidBy: name }).where(eq(schema.matches.paidBy, from)),
+    db.update(schema.matches).set({ billed: sql`array_replace(${schema.matches.billed}, ${from}, ${name})` }).where(sql`${from} = any(${schema.matches.billed})`),
     db.update(schema.seasons).set({ paidBy: name }).where(eq(schema.seasons.paidBy, from)),
     db.update(schema.squads).set({ players: sql`array_replace(${schema.squads.players}, ${from}, ${name})` }).where(sql`${from} = any(${schema.squads.players})`),
     db.update(schema.motmPolls).set({ candidates: sql`array_replace(${schema.motmPolls.candidates}, ${from}, ${name})` }).where(sql`${from} = any(${schema.motmPolls.candidates})`),

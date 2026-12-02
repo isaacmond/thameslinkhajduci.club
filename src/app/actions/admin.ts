@@ -29,7 +29,7 @@ export async function approveSubmissionAction(id: number): Promise<ActionState> 
   log("submission.approved", { id, kind: done.kind, by: s.member.player });
   // An approved league result opens the man-of-the-match vote, exactly as a signed-in member's would have.
   let motm = "";
-  if (done.kind === "score") motm = await afterScoreRecorded(String(done.payload.matchId), s.member.player).then((r) => ` ${r.message}`).catch((err) => { console.error("motm poll:", err); return " Man-of-the-match ballots could not be sent; open the vote below."; });
+  if (done.kind === "score" && !done.payload.friendly) motm = await afterScoreRecorded(String(done.payload.matchId), s.member.player).then((r) => ` ${r.message}`).catch((err) => { console.error("motm poll:", err); return " Man-of-the-match ballots could not be sent; open the vote below."; });
   revalidatePath("/admin");
   return { ok: true, message: `Recorded: ${done.summary}.${motm}` };
 }

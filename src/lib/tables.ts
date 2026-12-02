@@ -33,7 +33,7 @@ export function buildTable(data: ClubData, table: TableName, opts: { season?: st
       return { columns: Object.keys(rows[0] ?? { player: "" }), rows };
     }
     case "matches": {
-      const rows: Row[] = matches.map((m) => ({ season: m.seasonId, gw: m.gw, date: m.date, kick_off: m.kickOff, opponent: m.opponent, our_goals: m.ourGoals, their_goals: m.theirGoals, result: m.result, type: m.type, counts_for_records: m.countsForRecords, scorers_recorded: m.scorersRecorded, assists_recorded: m.assistsRecorded, motm: m.motm, comment: m.comment, players: m.lineup.filter((l) => l.played).length, ringers: m.ringers, ringer_goals: m.ringerGoals, ringer_assists: m.ringerAssists, scorers: m.lineup.filter((l) => l.goals > 0).map((l) => `${l.player} (${l.goals})`).join("; "), match_cost: m.matchCost || null }));
+      const rows: Row[] = matches.map((m) => ({ season: m.seasonId, gw: m.gw, date: m.date, kick_off: m.kickOff, opponent: m.opponent, our_goals: m.ourGoals, their_goals: m.theirGoals, result: m.result, type: m.type, counts_for_records: m.countsForRecords, scorers_recorded: m.scorersRecorded, assists_recorded: m.assistsRecorded, motm: m.motm, comment: m.comment, players: m.lineup.filter((l) => l.played).length, ringers: m.ringers, ringer_goals: m.ringerGoals, ringer_assists: m.ringerAssists, scorers: m.lineup.filter((l) => l.goals > 0).map((l) => `${l.player} (${l.goals})`).join("; "), match_cost: m.matchCost || null, billed: m.billed ? m.billed.join("; ") : null, pitch_paid_by: m.paidBy }));
       return { columns: Object.keys(rows[0] ?? {}), rows };
     }
     case "seasons": {

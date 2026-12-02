@@ -4,7 +4,7 @@ import { Check, Copy } from "lucide-react";
 import { btn } from "./button";
 import { MotmStar, SectionTitle } from "./ui";
 
-export type SubmitResult = { ok: boolean; error?: string; sent?: boolean; emailed?: boolean; applied?: boolean; appliedBy?: string | null; queued?: boolean; applyError?: string | null; summary?: string; text?: string; /** what happened to the man-of-the-match vote, for a recorded league result */ motm?: string | null };
+export type SubmitResult = { ok: boolean; error?: string; sent?: boolean; emailed?: boolean; applied?: boolean; appliedBy?: string | null; queued?: boolean; applyError?: string | null; summary?: string; text?: string; /** what happened to the man-of-the-match vote, for a recorded league result */ motm?: string | null; /** the fixture a recorded score landed on: a friendly added with its result gets its id here */ matchId?: string | null };
 
 /** The "it's gone to the admin" card every submit form ends on: summary, optional preview, the message itself and ways to pass it on. */
 /** `extra`: one more action for the button row, such as the poll for the next game. */

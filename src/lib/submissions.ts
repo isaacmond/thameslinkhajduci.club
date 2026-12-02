@@ -1,7 +1,7 @@
 import type { Match } from "./types";
 import { fixtureLabel, fmtMoney } from "./stats";
 import { MAX_RINGERS } from "./ringers";
-import type { PaymentChange, PlayerChange, ScoreChange } from "./writes";
+import type { NewFriendly, PaymentChange, PlayerChange, ScoreChange } from "./writes";
 
 /**
  * Validation and message building for /submit requests (scores, payments, new players).
@@ -78,6 +78,49 @@ export function validateScore(body: Record<string, unknown>, known: (name: strin
   if (submittedBy.length < 2) return { ok: false, error: "Tell us who you are." };
   return { ok: true, value: { ours, theirs, scorers, assists, played, ringers, ringerGoals, ringerAssists, motm, note: clean(body.note, 200), submittedBy, forfeit } };
 }
+/** What the fixture select sends for a friendly that is not on the list yet. */
+export const NEW_FRIENDLY = "new-friendly";
+export const isFriendly = (m: { seasonId: string; type?: string | null } | null | undefined) => Boolean(m && (m.seasonId === "FR" || /friendly/i.test(m.type ?? "")));
+const pounds = (v: unknown) => (typeof v === "string" ? (v.trim() ? Number(v.replace(/[£,\s]/g, "")) : 0) : v === undefined || v === null ? 0 : v);
+
+/** The details of a friendly being added with its result: when, and against whom. It has been played, so the date is not in the future. */
+export function validateFriendly(body: Record<string, unknown>, today: string): { ok: true; value: NewFriendly } | { ok: false; error: string } {
+  const f = (body.friendly && typeof body.friendly === "object" ? body.friendly : {}) as Record<string, unknown>;
+  const date = clean(f.date, 10);
+  if (!isoDate(date)) return { ok: false, error: "Pick the date of the friendly." };
+  if (date > today) return { ok: false, error: "That date is in the future." };
+  if (daysBetween(date, today) > 400) return { ok: false, error: "That friendly is more than a year old. Ask the admin directly." };
+  const kickOff = clean(f.kickOff, 5) || null;
+  if (kickOff && !/^([01]\d|2[0-3]):[0-5]\d$/.test(kickOff)) return { ok: false, error: "Kick-off should look like 20:15." };
+  const opponent = clean(f.opponent, 60);
+  if (opponent.length < 2) return { ok: false, error: "Say who the friendly was against." };
+  return { ok: true, value: { date, kickOff, opponent } };
+}
+
+/** A friendly's bill: what the pitch cost, who shares it (equally, and only them), and who paid for it up front. */
+export type Bill = { cost: number; billed: string[]; paidBy: string | null };
+export function validateBill(body: Record<string, unknown>, roster: Iterable<string>): { ok: true; value: Bill } | { ok: false; error: string } {
+  const names = [...roster];
+  const raw = pounds(body.matchCost);
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) return { ok: false, error: "Pitch cost is a number of pounds." };
+  const cost = Math.round(raw * 100) / 100;
+  if (cost > 500) return { ok: false, error: "That is a lot for one pitch. Check the cost." };
+  const wanted = Array.isArray(body.billed) ? body.billed.map((n) => clean(n, 60)).filter(Boolean) : [];
+  const unknown = wanted.filter((n) => !rosterName(n, names));
+  if (unknown.length) return { ok: false, error: `Not on the roster: ${[...new Set(unknown)].join(", ")}. Add them under "New player" first.` };
+  const billed = [...new Set(wanted.map((n) => rosterName(n, names)!))];
+  if (billed.length > 30) return { ok: false, error: "Too many players on one bill." };
+  const paidBy = body.paidBy === undefined || body.paidBy === null || body.paidBy === "" ? null : rosterName(body.paidBy, names);
+  if (paidBy === null && body.paidBy) return { ok: false, error: "Pick who paid for the pitch from the list." };
+  return { ok: true, value: { cost, billed, paidBy } };
+}
+/** "Billed: A, B · £30.00 each": who shares a friendly's pitch. The message, the queue and the fixture page all say it this way. */
+export function billLine(billed: string[], cost: number): string {
+  if (cost <= 0) return "No pitch fee.";
+  if (!billed.length) return "Nobody is billed for the pitch.";
+  return `Billed: ${billed.join(", ")} · ${billed.length === 1 ? fmtMoney(cost) : `${fmtMoney(cost / billed.length)} each`}`;
+}
+
 /** Who pays for a forfeited pitch, and how much each: the line the message, the queue and the fixture page all use. */
 export function forfeitBill(payers: string[], matchCost: number | undefined): string {
   if (!payers.length) return "Nobody is charged for the pitch.";
@@ -85,7 +128,10 @@ export function forfeitBill(payers: string[], matchCost: number | undefined): st
   return `Paying for it: ${payers.join(", ")}${cost > 0 ? ` · ${fmtMoney(cost / payers.length)} each of ${fmtMoney(cost)}` : ""}`;
 }
 /** `levy`: how the ringers' share of the pitch will be spread, worked out by the caller from the records; it only decorates the message. */
-export function buildScoreMessage(v: ScoreValue, m: Pick<Match, "id" | "seasonId" | "gw" | "opponent" | "date" | "played"> & Partial<Pick<Match, "matchCost">>, when: string, levy: string | null = null): Built<ScoreChange> {
+/** `extra.bill`: a friendly's pitch cost and who shares it, which replaces the head-count split. `extra.friendly`: the fixture does not exist yet and is added with the result. */
+export function buildScoreMessage(v: ScoreValue, m: Pick<Match, "id" | "seasonId" | "gw" | "opponent" | "date" | "played"> & Partial<Pick<Match, "matchCost">>, when: string, levy: string | null = null, extra: { bill?: Bill | null; friendly?: NewFriendly | null } = {}): Built<ScoreChange> {
+  const bill = v.forfeit ? null : extra.bill ?? null, friendly = extra.friendly ?? null;
+  const billChange = { ...(friendly ? { friendly } : {}), ...(bill ? { matchCost: bill.cost, billed: bill.billed, paidBy: bill.paidBy } : {}) };
   const list = (o: Record<string, number>) => Object.entries(o).map(([n, c]) => `${n}${c > 1 ? ` ×${c}` : ""}`).join(", ");
   const fixture = `${fixtureLabel(m)} · ${when}`;
   if (v.forfeit) {
@@ -98,7 +144,7 @@ export function buildScoreMessage(v: ScoreValue, m: Pick<Match, "id" | "seasonId
       v.note ? `Note: ${v.note}` : null,
       `Submitted by ${v.submittedBy}`,
     ].filter((l): l is string => l !== null);
-    return { kind: "score", subject: `Forfeit: ${summary}`, summary, text: lines.join("\n"), submittedBy: v.submittedBy, change: { matchId: m.id, ours: v.ours, theirs: v.theirs, scorers: {}, assists: {}, played: v.played, motm: null, comment: v.note || null, forfeit: true } };
+    return { kind: "score", subject: `Forfeit: ${summary}`, summary, text: lines.join("\n"), submittedBy: v.submittedBy, change: { matchId: m.id, ours: v.ours, theirs: v.theirs, scorers: {}, assists: {}, played: v.played, motm: null, comment: v.note || null, forfeit: true, ...(friendly ? { friendly } : {}) } };
   }
   const summary = `Hajduci ${v.ours}–${v.theirs} ${m.opponent} · ${fixture}`;
   const lines = [
@@ -109,11 +155,13 @@ export function buildScoreMessage(v: ScoreValue, m: Pick<Match, "id" | "seasonId
     v.motm ? `Man of the match: ${v.motm}` : null,
     v.played.length ? `Played: ${v.played.join(", ")}` : null,
     v.ringers ? `Ringers: ${ringersLine(v.ringers, v.ringerGoals, v.ringerAssists)}` : null,
-    v.ringers ? `Ringers' share: ${levy ?? "nobody picks it up, as no absent regular has played three of the last ten matches"}` : null,
+    v.ringers && !bill ? `Ringers' share: ${levy ?? "nobody picks it up, as no absent regular has played three of the last ten matches"}` : null,
+    bill && bill.cost > 0 ? `Pitch: ${fmtMoney(bill.cost)}${bill.paidBy ? `, paid by ${bill.paidBy}` : ""}` : null,
+    bill ? billLine(bill.billed, bill.cost) : null,
     v.note ? `Note: ${v.note}` : null,
     `Submitted by ${v.submittedBy}`,
   ].filter((l): l is string => l !== null);
-  return { kind: "score", subject: `Score: ${summary}`, summary, text: lines.join("\n"), submittedBy: v.submittedBy, change: { matchId: m.id, ours: v.ours, theirs: v.theirs, scorers: v.scorers, assists: v.assists, played: v.played, motm: v.motm, comment: v.note || null, ...(v.ringers ? { ringers: v.ringers, ringerGoals: v.ringerGoals, ringerAssists: v.ringerAssists } : {}) } };
+  return { kind: "score", subject: `Score: ${summary}`, summary, text: lines.join("\n"), submittedBy: v.submittedBy, change: { matchId: m.id, ours: v.ours, theirs: v.theirs, scorers: v.scorers, assists: v.assists, played: v.played, motm: v.motm, comment: v.note || null, ...(v.ringers ? { ringers: v.ringers, ringerGoals: v.ringerGoals, ringerAssists: v.ringerAssists } : {}), ...billChange } };
 }
 
 /* ------------------------------------------------------------------ payments */
@@ -160,7 +208,6 @@ export function validatePlayer(body: Record<string, unknown>, roster: Iterable<s
   const name = clean(body.name, 40).replace(/\s*-\s*/g, "-");
   if (name.length < 2) return { ok: false, error: "Add the player's name." };
   if (!/^\p{L}[\p{L}\p{M}' .-]*$/u.test(name) || !/\p{L}.*\p{L}/u.test(name)) return { ok: false, error: "Names are letters, spaces, apostrophes and hyphens." };
-  if (!name.includes(" ")) return { ok: false, error: "Enter a first name and surname." };
   const clash = rosterName(name, roster);
   if (clash) return { ok: false, error: `${clash} is already in the squad.` };
   const nickname = clean(body.nickname, 24);

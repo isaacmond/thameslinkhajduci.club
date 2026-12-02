@@ -44,6 +44,8 @@ export function match(o: Partial<Match> & { date: string }): Match {
     costPerPlayer: o.costPerPlayer ?? 0,
     lineup, ringers, ringerGoals, ringerAssists,
     levy: o.levy ?? null,
+    billed: o.billed ?? null,
+    paidBy: o.paidBy ?? null,
   };
 }
 

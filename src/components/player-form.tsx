@@ -27,7 +27,6 @@ export function PlayerForm({ roster, takenShirts, seasonId, signedIn = null }: {
 
   const problems: string[] = [];
   if (trimmed.length < 2) problems.push("Add the player's name.");
-  else if (!trimmed.includes(" ")) problems.push("First name and surname, please.");
   else if (clash) problems.push(`${clash} is already in the squad.`);
   if (shirtNo !== null && (!Number.isInteger(shirtNo) || shirtNo < 1 || shirtNo > 99)) problems.push("Shirt numbers run 1 to 99.");
   else if (worn) problems.push(`${shirtNo} is ${worn}'s shirt.`);
@@ -59,8 +58,8 @@ export function PlayerForm({ roster, takenShirts, seasonId, signedIn = null }: {
   return (
     <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <div className="card card-pad grid grid-cols-1 gap-5 sm:grid-cols-2">
-        <Field label="Full name" hint={clash ? `${clash} already has a profile.` : "As it should appear on the site."}>
-          <input value={name} onChange={(e) => { setName(e.target.value); setResult(null); }} required maxLength={40} autoComplete="off" placeholder="First name and surname" className={inputClass} />
+        <Field label="Full name" hint={clash ? `${clash} already has a profile.` : "As it should appear on the site. A first name alone is fine if you don't know the surname."}>
+          <input value={name} onChange={(e) => { setName(e.target.value); setResult(null); }} required maxLength={40} autoComplete="off" placeholder="First name and surname, or just a first name" className={inputClass} />
         </Field>
         <Field label="Nickname (optional)"><input value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={24} className={inputClass} /></Field>
         <PositionPicker value={positions} onChange={setPositions} hint="Choose all that apply." />

@@ -67,6 +67,10 @@ export const matches = pgTable("matches", {
   /** goals and assists by those ringers, so the scorers add up to the score */
   ringerGoals: integer().notNull().default(0),
   ringerAssists: integer().notNull().default(0),
+  /** who is charged for the pitch, in equal shares, when that is not simply whoever played (a friendly's bill). null means "split it between the line-up" */
+  billed: text().array(),
+  /** who paid for this pitch up front, when it was not the season's payer (a friendly anyone might have booked) */
+  paidBy: text(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedBy: text(),
 }, (t) => [unique("matches_season_gw").on(t.seasonId, t.gw), index("matches_season_idx").on(t.seasonId, t.gw)]);

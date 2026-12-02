@@ -196,6 +196,13 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
                 <div><dt className="eyebrow">Scorers</dt><dd className="mt-1 text-ink">{scorerNames.length ? scorerNames.join(", ") : (m.ourGoals ?? 0) > 0 ? "Not recorded" : "None"}</dd></div>
                 )}
                 {!isForfeit && <div><dt className="eyebrow">Assists</dt><dd className="mt-1 text-ink">{assistNames.length ? assistNames.join(", ") : "None recorded"}</dd></div>}
+                {m.billed && m.matchCost > 0 && (
+                  <div>
+                    <dt className="eyebrow">Pitch fees</dt>
+                    <dd className="mt-1 text-ink">{m.billed.length === 0 ? <>Nobody is billed for the {fmtMoney(m.matchCost)} pitch.</> : m.billed.length === 1 ? <>{m.billed[0]} pays the {fmtMoney(m.matchCost)} pitch.</> : <>{m.billed.length} players share the {fmtMoney(m.matchCost)} pitch, {fmtMoney(m.costPerPlayer)} each.</>}{m.paidBy && <> Paid up front by {m.paidBy}.</>}</dd>
+                    {m.billed.length > 1 && <dd className="mt-1 text-xs text-muted">{m.billed.join(", ")}</dd>}
+                  </div>
+                )}
                 {m.levy && (
                   <div>
                     <dt className="eyebrow">Ringer levy</dt>

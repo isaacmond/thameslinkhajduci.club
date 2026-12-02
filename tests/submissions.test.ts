@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaymentMessage, buildPlayerMessage, buildScoreMessage, forfeitBill, rosterName, validatePayment, validatePlayer, validateScore } from "@/lib/submissions";
+import { billLine, buildPaymentMessage, buildPlayerMessage, buildScoreMessage, forfeitBill, isFriendly, rosterName, validateBill, validateFriendly, validatePayment, validatePlayer, validateScore } from "@/lib/submissions";
 
 const roster = ["Phil Knott", "Seb Burgess", "Isaac Mond"];
 const today = "2026-09-04";
@@ -146,6 +146,70 @@ describe("scores", () => {
   });
 });
 
+describe("friendlies", () => {
+  it("takes the date, kick-off and opponent of a friendly that has been played", () => {
+    expect(validateFriendly({ friendly: { date: "2026-09-01", kickOff: "19:00", opponent: "  The  Dog & Duck " } }, today)).toEqual({ ok: true, value: { date: "2026-09-01", kickOff: "19:00", opponent: "The Dog & Duck" } });
+    expect(validateFriendly({ friendly: { date: today, opponent: "Old Ivy" } }, today)).toMatchObject({ ok: true, value: { kickOff: null } });
+  });
+  it.each([
+    [{}, /date of the friendly/],
+    [{ friendly: { date: "2026-02-30", opponent: "Old Ivy" } }, /date of the friendly/],
+    [{ friendly: { date: "2026-09-05", opponent: "Old Ivy" } }, /future/],
+    [{ friendly: { date: "2025-01-01", opponent: "Old Ivy" } }, /more than a year/],
+    [{ friendly: { date: "2026-09-01", kickOff: "7pm", opponent: "Old Ivy" } }, /20:15/],
+    [{ friendly: { date: "2026-09-01", opponent: "X" } }, /against/],
+  ])("rejects %j", (body, error) => {
+    const r = validateFriendly(body, today);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(error);
+  });
+  it("takes a bill: the cost in pounds, who shares it in the roster's spelling, and who paid", () => {
+    expect(validateBill({ matchCost: "£60.005", billed: ["phil knott", "Seb Burgess", "Phil Knott"], paidBy: "isaac mond" }, roster)).toEqual({ ok: true, value: { cost: 60.01, billed: ["Phil Knott", "Seb Burgess"], paidBy: "Isaac Mond" } });
+    expect(validateBill({ matchCost: 45 }, roster)).toEqual({ ok: true, value: { cost: 45, billed: [], paidBy: null } });
+    expect(validateBill({}, roster)).toEqual({ ok: true, value: { cost: 0, billed: [], paidBy: null } });
+  });
+  it.each([
+    [{ matchCost: "sixty" }, /number of pounds/],
+    [{ matchCost: -5 }, /number of pounds/],
+    [{ matchCost: 900 }, /Check the cost/],
+    [{ matchCost: 60, billed: ["Phil Knott", "Some Bloke"] }, /Not on the roster: Some Bloke/],
+    [{ matchCost: 60, paidBy: "Some Bloke" }, /who paid/],
+  ])("rejects the bill %j", (body, error) => {
+    const r = validateBill(body, roster);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(error);
+  });
+  it("the message and the change carry the new fixture and its bill, and the ringers' share is not levied", () => {
+    const v = validateScore({ ours: 6, theirs: 4, scorers: { "Phil Knott": 3 }, played: ["Phil Knott", "Seb Burgess"], ringers: 1, ringerGoals: 1, submittedBy: "Isaac" }, (n) => roster.includes(n));
+    if (!v.ok) throw new Error(v.error);
+    const friendly = { date: "2026-09-01", kickOff: null, opponent: "Old Ivy" };
+    const m = buildScoreMessage(v.value, { id: "", seasonId: "FR", gw: 2, opponent: "Old Ivy", date: "2026-09-01", played: false }, "Tue 1 Sep", null, { bill: { cost: 60, billed: ["Phil Knott", "Isaac Mond"], paidBy: "Isaac Mond" }, friendly });
+    expect(m.summary).toBe("Hajduci 6–4 Old Ivy · Friendly 2 · Tue 1 Sep");
+    expect(m.text).toContain("Pitch: £60.00, paid by Isaac Mond");
+    expect(m.text).toContain("Billed: Phil Knott, Isaac Mond · £30.00 each");
+    expect(m.text).not.toContain("Ringers' share");
+    expect(m.change).toMatchObject({ matchId: "", friendly, matchCost: 60, billed: ["Phil Knott", "Isaac Mond"], paidBy: "Isaac Mond", ringers: 1 });
+  });
+  it("a league result carries no bill at all", () => {
+    const v = validateScore({ ours: 1, theirs: 0, played: ["Phil Knott"], submittedBy: "Isaac" }, (n) => roster.includes(n));
+    if (!v.ok) throw new Error(v.error);
+    const c = buildScoreMessage(v.value, { id: "s8-gw1", seasonId: "S8", gw: 1, opponent: "Old Ivy", date: "2026-09-01", played: false }, "Tue 1 Sep").change;
+    expect("matchCost" in c || "billed" in c || "paidBy" in c || "friendly" in c).toBe(false);
+  });
+  it("words the bill", () => {
+    expect(billLine(["A", "B", "C"], 60)).toBe("Billed: A, B, C · £20.00 each");
+    expect(billLine(["A"], 60)).toBe("Billed: A · £60.00");
+    expect(billLine([], 60)).toBe("Nobody is billed for the pitch.");
+    expect(billLine(["A"], 0)).toBe("No pitch fee.");
+  });
+  it("knows a friendly by its season or its type", () => {
+    expect(isFriendly({ seasonId: "FR", type: null })).toBe(true);
+    expect(isFriendly({ seasonId: "S8", type: "Friendly" })).toBe(true);
+    expect(isFriendly({ seasonId: "S8", type: "Forfeit" })).toBe(false);
+    expect(isFriendly(undefined)).toBe(false);
+  });
+});
+
 describe("new players", () => {
   const shirts = new Map([[10, "Phil Knott"]]);
   it("accepts a new name with positions and a free shirt", () => {
@@ -153,9 +217,13 @@ describe("new players", () => {
     expect(r.ok).toBe(true);
     if (r.ok) { expect(r.value.name).toBe("Tom O'Neill"); expect(r.value.positions).toEqual(["MID", "FWD"]); expect(r.value.shirt).toBe(7); }
   });
+  it("accepts a first name alone when the surname isn't known", () => {
+    const r = validatePlayer({ name: " Tom ", submittedBy: "Me" }, roster, shirts);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.name).toBe("Tom");
+  });
   it.each([
     [{ name: "T", submittedBy: "Me" }, /name/],
-    [{ name: "Tom", submittedBy: "Me" }, /first name and surname/],
     [{ name: "phil KNOTT", submittedBy: "Me" }, /already in the squad/],
     [{ name: "Tom Smith", shirt: 10, submittedBy: "Me" }, /Phil Knott's shirt/],
     [{ name: "Tom Smith", shirt: 100, submittedBy: "Me" }, /1 to 99/],

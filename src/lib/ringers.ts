@@ -63,7 +63,8 @@ export function ringerLevy(match: Pick<Match, "ringers" | "costPerPlayer">, regu
 export function applyRingerLevies(seasons: Season[], friendlies: Season | null): void {
   const all = [...seasons, ...(friendlies ? [friendlies] : [])].flatMap((s) => s.matches);
   const counted = all.filter((m) => m.countsForRecords && m.played);
-  for (const m of all) m.levy = m.played && m.ringers > 0 ? ringerLevy(m, regularsFor(m, counted)) : null;
+  // A bill set by hand names who pays, so there is no ringers' share left to spread.
+  for (const m of all) m.levy = m.played && m.ringers > 0 && !m.billed ? ringerLevy(m, regularsFor(m, counted)) : null;
 }
 
 /** "2 ringers" */

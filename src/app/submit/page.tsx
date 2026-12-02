@@ -73,12 +73,12 @@ export default async function SubmitPage({ searchParams }: { searchParams: Param
       ringers: m.ringers, ringerGoals: m.ringerGoals, ringerAssists: m.ringerAssists,
       expected: expected.get(m.id) ?? [],
       priorApps: priorApps(m), counted: m.countsForRecords,
-      type: m.type, matchCost: m.matchCost, kickOff: m.kickOff,
+      type: m.type, matchCost: m.matchCost, kickOff: m.kickOff, billed: m.billed, paidBy: m.paidBy,
       scorers: Object.fromEntries(m.lineup.filter((l) => l.goals > 0).map((l) => [l.player, l.goals])),
       assists: Object.fromEntries(m.lineup.filter((l) => l.assists > 0).map((l) => [l.player, l.assists])),
       motm: m.motm,
     });
-    form = <ScoreForm fixtures={[...past, ...future].map(toFixture)} roster={roster} initialMatch={match} webhook={Boolean(process.env.SCORE_WEBHOOK_URL || (process.env.RESEND_API_KEY && process.env.SCORE_TO_EMAIL))} signedIn={signedIn} />;
+    form = <ScoreForm fixtures={[...past, ...future].map(toFixture)} roster={roster} initialMatch={match} webhook={Boolean(process.env.SCORE_WEBHOOK_URL || (process.env.RESEND_API_KEY && process.env.SCORE_TO_EMAIL))} signedIn={signedIn} payer={(current && data.money.paidBy[current.id]) || null} today={today} />;
   }
 
   return (

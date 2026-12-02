@@ -45,6 +45,40 @@ describe("ScoreForm and the team sheet", () => {
     expect(html).toContain("The ringer&#x27;s £19.99");
     expect(html).not.toContain("Alex");
   });
+  it("a friendly that isn't listed asks for its date and opponent, and has no forfeit switch", () => {
+    const html = renderToStaticMarkup(<ScoreForm fixtures={[fixture({})]} roster={roster} webhook={false} initialMatch="new-friendly" today="2026-12-01" payer="Isaac Mond" signedIn={{ player: "Isaac Mond", direct: true }} />);
+    expect(html).toContain('type="date"');
+    expect(html).toContain('value="2026-12-01"');
+    expect(html).toContain("Who the friendly was against");
+    expect(html).toContain("Pitch fees");
+    expect(html).toContain("Pitch cost");
+    expect(html).toMatch(/<option value="Isaac Mond" selected="">/); // paid by defaults to the season's pitch payer
+    expect(html).not.toContain("Forfeit, no match played");
+    expect(html).toContain("Say who the friendly was against."); // nothing can be sent until it has an opponent
+  });
+  it("a league fixture has no bill to set, only a way to add a friendly", () => {
+    const html = renderToStaticMarkup(<ScoreForm fixtures={[fixture({})]} roster={roster} webhook={false} today="2026-12-01" />);
+    expect(html).not.toContain("Pitch cost");
+    expect(html).toContain("Add a friendly");
+    expect(html).toContain("A friendly that isn&#x27;t listed…");
+  });
+  const billedNames = (html: string) => [...html.matchAll(/aria-pressed="true" aria-label="Bill ([^"]+)"/g)].map((m) => m[1]);
+  it("a recorded friendly comes back with its cost and its own bill, ticked apart from the line-up", () => {
+    const html = renderToStaticMarkup(<ScoreForm fixtures={[fixture({ id: "fr-gw1", seasonId: "FR", type: "Friendly", played: true, ourGoals: 6, theirGoals: 4, matchCost: 60, lineup: ["Finn Cawley", "Phil Knott"], billed: ["Ben Merrett", "Isaac Mond", "Phil Knott"], paidBy: "Phil Knott" })]} roster={roster} webhook={false} />);
+    expect(html).toContain('value="60.00"');
+    expect(billedNames(html)).toEqual(["Ben Merrett", "Isaac Mond", "Phil Knott"]);
+    expect(html).toContain("3 players billed");
+    expect(html).toContain("£20.00 each");
+    expect(html).toContain("Bill the line-up");
+    expect(html).toMatch(/<option value="Phil Knott" selected="">/);
+  });
+  it("a friendly with no bill of its own bills the line-up", () => {
+    const html = renderToStaticMarkup(<ScoreForm fixtures={[fixture({ id: "fr-gw1", seasonId: "FR", type: "Friendly", played: true, ourGoals: 6, theirGoals: 4, matchCost: 50, lineup: ["Finn Cawley", "Phil Knott"] })]} roster={roster} webhook={false} />);
+    expect(billedNames(html)).toEqual(["Finn Cawley", "Phil Knott"]);
+    expect(html).toContain("2 players billed");
+    expect(html).toContain("£25.00 each");
+    expect(html).not.toContain("Bill the line-up");
+  });
   it("a recorded forfeit keeps its payers and shows each one's share", () => {
     const html = renderToStaticMarkup(<ScoreForm fixtures={[fixture({ type: "Forfeit", played: true, ourGoals: 0, theirGoals: 8, lineup: ["Isaac Mond", "Phil Knott", "Finn Cawley"] })]} roster={roster} webhook={false} />);
     expect(pressed(html)).toEqual(["Finn Cawley", "Isaac Mond", "Phil Knott"]);

@@ -68,14 +68,14 @@ export function FixturesAdmin({ seasons, fixtures, roster }: { seasons: AdminSea
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end gap-3">
-        <Select label="Season" value={seasonId} onChange={setSeasonId} options={seasons.map((s) => ({ value: s.id, label: `${s.id}${s.isCurrent ? " · current" : ""}` }))} className="w-48" />
+        <Select label="Season" value={seasonId} onChange={setSeasonId} options={seasons.map((s) => ({ value: s.id, label: s.id === "FR" ? "Friendlies" : `${s.id}${s.isCurrent ? " · current" : ""}` }))} className="w-48" />
         <button type="button" onClick={() => setCreating((c) => !c)} className={btn("secondary")}>{creating ? "Cancel new season" : "New season"}</button>
       </div>
       {creating && <div className="well p-4"><p className="eyebrow mb-3">New season</p><SeasonForm roster={roster} /></div>}
-      {season && <div className="well p-4"><p className="eyebrow mb-3">{season.id} details</p><SeasonForm s={season} roster={roster} /></div>}
+      {season && season.id !== "FR" && <div className="well p-4"><p className="eyebrow mb-3">{season.id} details</p><SeasonForm s={season} roster={roster} /></div>}
       {season && (
         <div className="well overflow-x-auto p-4">
-          <p className="eyebrow mb-1">{season.id} fixtures</p>
+          <p className="eyebrow mb-1">{season.id === "FR" ? "Friendlies" : `${season.id} fixtures`}</p>
           <p className="mb-2 text-xs text-muted">Played games keep their result whatever you change here; the bin only shows for fixtures without a score.</p>
           <div className="lg:min-w-[54rem]">
             {rows.map((f) => <FixtureRow key={f.id} f={f} seasonId={season.id} nextGw={nextGw} />)}

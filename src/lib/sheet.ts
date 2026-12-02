@@ -187,7 +187,7 @@ function parseSeasonTab(id: string, grid: Grid, opts: { friendlies?: boolean } =
       costPerPlayer: num(cpp[col]) ?? 0,
       lineup,
       ringers: 0, ringerGoals: 0, ringerAssists: 0,
-      levy: null,
+      levy: null, billed: null, paidBy: null,
     });
   });
 

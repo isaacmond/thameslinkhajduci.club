@@ -179,6 +179,67 @@ describe("team sheets and the admin flag", () => {
   });
 });
 
+describe("friendlies and their bill", () => {
+  const score = { ours: 6, theirs: 4, scorers: { "Phil Knott": 3 }, assists: {}, played: ["Phil Knott", "Seb Burgess", "Isaac Mond"], motm: null, comment: null };
+  const friendly = { date: "2026-12-01", kickOff: "19:00", opponent: "Test Friendly XI" };
+  const charge = (d: Awaited<ReturnType<typeof loadClubData>>, n: string) => d.money.rows.find((r) => r.player === n)?.charges.FR ?? 0;
+
+  it("adds a friendly with its result, bills exactly the players named and credits whoever paid", async () => {
+    const before = await loadClubData(db);
+    const phil = before.players.find((p) => p.name === "Phil Knott")!;
+    const covered = before.money.rows.find((r) => r.player === "Max Cobain")?.pitchCovered ?? 0;
+    // Ben did not play but shares the bill; Seb played and is let off.
+    const id = await recordScore({ matchId: "", ...score, friendly, matchCost: 60, billed: ["Phil Knott", "Isaac Mond", "Ben Merrett"], paidBy: "Max Cobain" }, "test", db);
+    expect(id).toMatch(/^fr-gw\d+$/);
+    const after = await loadClubData(db);
+    const m = after.matches.find((x) => x.id === id)!;
+    expect(m).toMatchObject({ seasonId: "FR", date: "2026-12-01", kickOff: "19:00", opponent: "Test Friendly XI", type: "Friendly", countsForRecords: false, played: true, result: "W", matchCost: 60, paidBy: "Max Cobain" });
+    expect(after.friendlies!.matches.some((x) => x.id === id)).toBe(true);
+    expect(m.billed).toEqual(["Phil Knott", "Isaac Mond", "Ben Merrett"]);
+    expect(m.costPerPlayer).toBeCloseTo(20, 6);
+    expect(m.lineup.find((l) => l.player === "Seb Burgess")!.cost).toBe(0);
+    for (const n of ["Phil Knott", "Isaac Mond", "Ben Merrett"]) expect(charge(after, n) - charge(before, n)).toBeCloseTo(20, 6);
+    expect(charge(after, "Seb Burgess") - charge(before, "Seb Burgess")).toBeCloseTo(0, 6);
+    expect(after.money.rows.find((r) => r.player === "Max Cobain")!.pitchCovered - covered).toBeCloseTo(60, 6);
+    // a friendly never counts
+    const philAfter = after.players.find((p) => p.name === "Phil Knott")!;
+    expect(philAfter.apps).toBe(phil.apps); expect(philAfter.goals).toBe(phil.goals);
+  });
+  it("the same friendly sent again corrects the one already there rather than adding another", async () => {
+    const before = await loadClubData(db);
+    const id = await recordScore({ matchId: "", ...score, ours: 7, friendly: { ...friendly, opponent: " test friendly xi" }, matchCost: 50, billed: ["Phil Knott"], paidBy: null }, "test", db);
+    const after = await loadClubData(db);
+    expect(after.friendlies!.matches.length).toBe(before.friendlies!.matches.length);
+    const m = after.matches.find((x) => x.id === id)!;
+    expect(m.ourGoals).toBe(7); expect(m.matchCost).toBe(50); expect(m.billed).toEqual(["Phil Knott"]); expect(m.paidBy).toBeNull();
+    expect(m.lineup.find((l) => l.player === "Phil Knott")!.cost).toBeCloseTo(50, 6);
+  });
+  it("ringers in a billed friendly are not levied on the regulars, and a bill with nobody on it charges and credits nobody", async () => {
+    const id = (await loadClubData(db)).friendlies!.matches.find((x) => x.opponent === "Test Friendly XI")!.id;
+    const before = await loadClubData(db);
+    await recordScore({ matchId: id, ...score, ringers: 2, ringerGoals: 1, matchCost: 60, billed: [], paidBy: "Max Cobain" }, "test", db);
+    const after = await loadClubData(db);
+    const m = after.matches.find((x) => x.id === id)!;
+    expect(m.ringers).toBe(2); expect(m.levy).toBeNull(); expect(m.costPerPlayer).toBe(0);
+    expect(charge(after, "Phil Knott")).toBeCloseTo(charge(before, "Phil Knott") - 50, 6);
+    expect(after.money.rows.find((r) => r.player === "Max Cobain")?.pitchCovered ?? 0).toBeCloseTo(before.money.rows.find((r) => r.player === "Max Cobain")?.pitchCovered ?? 0, 6);
+  });
+  it("a result without a bill leaves the fixture's cost and bill alone", async () => {
+    const id = (await loadClubData(db)).friendlies!.matches.find((x) => x.opponent === "Test Friendly XI")!.id;
+    await recordScore({ matchId: id, ...score, matchCost: 45, billed: ["Ben Merrett", "Isaac Mond"], paidBy: "Max Cobain" }, "test", db);
+    await recordScore({ matchId: id, ...score, ours: 9 }, "test", db);
+    const m = (await loadClubData(db)).matches.find((x) => x.id === id)!;
+    expect(m.ourGoals).toBe(9); expect(m.matchCost).toBe(45); expect(m.billed).toEqual(["Ben Merrett", "Isaac Mond"]); expect(m.paidBy).toBe("Max Cobain");
+  });
+  it("a queued new friendly is added when the admin applies it", async () => {
+    const qid = await queueSubmission("score", { matchId: "", ...score, friendly: { date: "2026-11-24", kickOff: null, opponent: "Queued Friendly FC" }, matchCost: 30, billed: ["Seb Burgess"], paidBy: "Isaac Mond" }, "Hajduci 6–4 Queued Friendly FC", "Anon", db);
+    expect((await loadClubData(db)).matches.some((x) => x.opponent === "Queued Friendly FC")).toBe(false);
+    await applySubmission(qid, "Isaac Mond", db);
+    const m = (await loadClubData(db)).matches.find((x) => x.opponent === "Queued Friendly FC")!;
+    expect(m).toMatchObject({ seasonId: "FR", date: "2026-11-24", billed: ["Seb Burgess"], paidBy: "Isaac Mond", matchCost: 30 });
+  });
+});
+
 describe("renaming a player", () => {
   it("carries the new name through matches, stats, money, members, team sheets and aliases", async () => {
     const before = await loadClubData(db);
@@ -199,6 +260,8 @@ describe("renaming a player", () => {
     expect(ben.slug).toBe("benjamin-merrett");
     expect(ben.apps).toBe(old.apps); expect(ben.goals).toBe(old.goals);
     if (motmMatch) expect(after.matches.find((m) => m.id === motmMatch.id)!.motm).toBe("Benjamin Merrett");
+    // a friendly's bill names him too
+    expect(after.matches.find((m) => m.opponent === "Test Friendly XI")!.billed).toEqual(["Benjamin Merrett", "Isaac Mond"]);
     expect(after.money.payments.some((x) => x.player === "Benjamin Merrett")).toBe(true);
     expect(after.money.payments.some((x) => x.player === "Ben Merrett")).toBe(false);
     expect((await listMembers(db)).find((m) => m.email === "ben.rename@example.com")!.player).toBe("Benjamin Merrett");

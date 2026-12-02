@@ -58,6 +58,8 @@ export function buildPlayers(seasons: Season[], extras: Map<string, SquadExtra>)
       }
       // The ringers' share of the pitch lands on the regulars, whether or not they played that night.
       if (m.levy) for (const name of m.levy.payers) ps(name).cost += m.levy.each;
+      // A bill set by hand can name players who were not on the pitch.
+      if (m.billed) for (const name of m.billed) if (!m.lineup.some((l) => l.player === name)) ps(name).cost += m.costPerPlayer;
       // Awards only count for people on the season's roster; a typo or a guest in the MOTM cell must not mint a new squad member.
       if (m.countsForRecords && m.motm && roster.has(m.motm)) { const p = get(m.motm); p.motm++; ps(m.motm).motm++; }
     }
@@ -96,10 +98,13 @@ export function mergeExtras(fromSheet: Map<string, SquadExtra>, canonicalName: (
 export function creditPitchPayers(seasons: Season[], money: { paidBy: Record<string, string>; rows: MoneyRow[] }) {
   const covered = new Map<string, number>();
   for (const s of seasons) {
-    const payer = money.paidBy[s.id] ?? s.summary.paidBy ?? null;
-    if (!payer) continue;
-    const cost = s.matches.filter((m) => m.played && m.playersInGame > 0).reduce((t, m) => t + m.matchCost, 0);
-    if (cost > 0) covered.set(payer, (covered.get(payer) ?? 0) + cost);
+    const seasonPayer = money.paidBy[s.id] ?? s.summary.paidBy ?? null;
+    for (const m of s.matches) {
+      // Credited only when someone is charged: a game nobody is billed for stays with whoever paid for it.
+      if (!m.played || m.matchCost <= 0 || (m.billed ? m.billed.length : m.playersInGame) <= 0) continue;
+      const payer = m.paidBy ?? seasonPayer;
+      if (payer) covered.set(payer, (covered.get(payer) ?? 0) + m.matchCost);
+    }
   }
   for (const [payer, cost] of covered) {
     let row = money.rows.find((r) => r.player === payer);

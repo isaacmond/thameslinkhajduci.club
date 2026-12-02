@@ -52,6 +52,10 @@ export interface Match {
   ringerAssists: number;
   /** set when ringers played and the pitch cost money: how their share is spread (null otherwise) */
   levy: RingerLevy | null;
+  /** the players charged for the pitch, in equal shares, when the bill is set by hand (a friendly); null when the line-up shares it */
+  billed: string[] | null;
+  /** who paid for this pitch up front, when it was not the season's payer; null to fall back to the season's */
+  paidBy: string | null;
 }
 
 export interface SeasonSummary {
