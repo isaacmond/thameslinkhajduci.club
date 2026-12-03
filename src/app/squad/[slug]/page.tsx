@@ -5,7 +5,7 @@ import { ViewTransition } from "react";
 import clsx from "clsx";
 import { getData } from "@/lib/data";
 import type { Match } from "@/lib/types";
-import { attendance, chemistry, chronological, fmtDate, fmtMoney, goalContext, impact, leaderboard, type LeaderKey, playedMatches, playerStreaks, scoreline, seasonHref, signed } from "@/lib/stats";
+import { hasScore, attendance, chemistry, chronological, fmtDate, fmtMoney, goalContext, impact, leaderboard, type LeaderKey, playedMatches, playerStreaks, scoreline, seasonHref, signed } from "@/lib/stats";
 import { playerInsights } from "@/lib/insights";
 import { Avatar, Breadcrumb, FormStrip, MotmStar, Panel, PlayerLink, ResultPill, Stat, StatGrid, StatStrip, Tag } from "@/components/ui";
 import { PlayerSeasonBars } from "@/components/charts";
@@ -151,9 +151,9 @@ export default async function PlayerPage({ params }: { params: Promise<{ slug: s
             <tbody>
               {log.map((m) => { const l = mine(m)!; return (
                 <tr key={m.id}>
-                  <td><Link href={`/matches/${m.id}`} title={m.opponent} className="link inline-flex max-w-[8.5rem] font-medium text-ink sm:max-w-none"><span className="truncate">{m.opponent}</span></Link><span className="block text-3xs text-muted sm:hidden">{fmtDate(m.date, { day: "numeric", month: "short", year: "2-digit" })}{m.motm === p.name && <MotmStar className="icon-inline ml-1" label="Man of the match" />}</span>{m.type && <Tag size="sm" className="ml-2 hidden sm:inline-flex">{m.type}</Tag>}</td>
-                  <td><ResultPill result={m.result} size="sm" /></td>
-                  <td className="num font-medium">{scoreline(m)}</td>
+                  <td><Link href={`/matches/${m.id}`} title={m.opponent} className="link inline-flex max-w-[8.5rem] font-medium text-ink sm:max-w-none"><span className="truncate">{m.opponent}</span></Link><span className="block text-3xs text-muted sm:hidden">{fmtDate(m.date, { day: "numeric", month: "short", year: "2-digit" })}{m.motm === p.name && <MotmStar className="icon-inline ml-1" label="Man of the match" />}</span>{m.type && m.type !== m.opponent && <Tag size="sm" className="ml-2 hidden sm:inline-flex">{m.type}</Tag>}</td>
+                  <td>{hasScore(m) ? <ResultPill result={m.result} size="sm" /> : <span className="text-xs text-muted">Played</span>}</td>
+                  <td className="num font-medium">{hasScore(m) ? scoreline(m) : ""}</td>
                   <td className={clsx("num", l.goals > 0 && "font-semibold")}>{l.goals || ""}</td>
                   <td className="num">{l.assists || ""}</td>
                   <td className="hidden text-muted sm:table-cell">{fmtDate(m.date)}</td>

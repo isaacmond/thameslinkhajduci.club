@@ -26,7 +26,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const data = await getData();
   const s = findSeason(data, id);
   if (!s) notFound();
-  if (s.id === "FR") return { title: "Friendlies", description: "Thameslink Hajduci's matches outside the league." };
+  if (s.id === "FR") return { title: "Friendlies", description: "Thameslink Hajduci's kickabouts outside the league." };
   return { title: `Season ${s.number}`, description: `${s.title}: W${s.summary.won} D${s.summary.drawn} L${s.summary.lost}.` };
 }
 
@@ -34,17 +34,20 @@ function FriendliesPage({ s }: { s: NonNullable<Data["friendlies"]> }) {
   const today = londonToday();
   const fixtures = chronological(s.matches);
   const played = fixtures.filter((m) => m.played);
-  const w = played.filter((m) => m.result === "W").length, d = played.filter((m) => m.result === "D").length, l = played.filter((m) => m.result === "L").length;
+  // No scores are kept for friendlies, so the summary is who turned out and what the pitches cost.
+  const toCome = fixtures.filter((m) => !m.played && m.date !== null && m.date >= today).length;
+  const players = new Set(played.flatMap((m) => m.lineup.filter((x) => x.played).map((x) => x.player))).size;
+  const fees = played.reduce((t, m) => t + m.matchCost, 0);
   return (
     <PageTransition>
     <div className="space-y-10">
       <Breadcrumb items={[{ href: "/seasons", label: "Seasons" }, { label: "Friendlies" }]} />
-      <PageHeader eyebrow={<>{s.venue} · {s.period}</>} title="Friendlies" sub="Matches outside the league." />
+      <PageHeader eyebrow={<>{s.venue} · {s.period}</>} title="Friendlies" sub="Kickabouts outside the league. No scores are kept." />
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Friendlies summary">
         <Stat label="Played" value={played.length} />
-        <Stat label="Won" value={w} />
-        <Stat label="Drawn" value={d} />
-        <Stat label="Lost" value={l} />
+        <Stat label="To come" value={toCome} />
+        <Stat label="Players" value={players} />
+        <Stat label="Pitch fees" value={fmtMoney(fees)} />
       </section>
       <section className="card card-pad" aria-label="Timeline">
         <SeasonTimeline season={s} today={today} />

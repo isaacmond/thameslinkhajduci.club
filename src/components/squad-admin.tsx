@@ -7,7 +7,8 @@ import { previewReminderAction, saveSquadAction, sendRemindersAction, type Actio
 import { FormStatus, inputClass, Select, fieldClass } from "./controls";
 import { btn } from "./button";
 
-export type SquadFixture = { id: string; label: string; date: string | null };
+/** `friendly`: a friendly sends no emails, so its team sheet is only the list the score form starts from. */
+export type SquadFixture = { id: string; label: string; date: string | null; friendly?: boolean };
 export type SquadPlayer = { name: string; shirt: number | null; hasEmail: boolean };
 export type SavedSquad = { players: string[]; note: string | null; remindedAt: string | null };
 
@@ -18,6 +19,7 @@ export function SquadAdmin({ fixtures, roster, squads }: { fixtures: SquadFixtur
   const [sent, setSent] = useState<ActionState>(null);
   const [busy, start] = useTransition();
   const saved = squads[matchId];
+  const friendly = Boolean(fixtures.find((f) => f.id === matchId)?.friendly);
   const [picked, setPicked] = useState<Set<string>>(new Set(saved?.players ?? []));
   const [note, setNote] = useState(saved?.note ?? "");
   const choose = (id: string) => { setMatchId(id); setPicked(new Set(squads[id]?.players ?? [])); setNote(squads[id]?.note ?? ""); setSent(null); };
@@ -29,7 +31,7 @@ export function SquadAdmin({ fixtures, roster, squads }: { fixtures: SquadFixtur
       <input type="hidden" name="matchId" value={matchId} />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <Select label="Fixture" value={matchId} onChange={choose} options={fixtures.map((f) => ({ value: f.id, label: f.label }))} className="min-w-0" />
-        <p className="flex h-control items-center text-xs text-muted">{saved?.remindedAt ? `Reminder sent ${new Date(saved.remindedAt).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : saved?.players.length ? "Saved, reminder not sent yet" : "No team sheet yet"}</p>
+        <p className="flex h-control items-center text-xs text-muted">{friendly ? (saved?.players.length ? "Saved. Friendlies send no reminder emails" : "No team sheet yet. Friendlies send no reminder emails") : saved?.remindedAt ? `Reminder sent ${new Date(saved.remindedAt).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : saved?.players.length ? "Saved, reminder not sent yet" : "No team sheet yet"}</p>
       </div>
       <fieldset>
         <legend className="eyebrow mb-2">Squad · {picked.size} picked</legend>
@@ -51,9 +53,9 @@ export function SquadAdmin({ fixtures, roster, squads }: { fixtures: SquadFixtur
       <label className={fieldClass}><span className="eyebrow">Note for the squad (optional)</span><textarea name="note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={400} rows={2} placeholder="Anything beyond the usual: a different pitch, a later meet, who has the ball." className={`${inputClass} min-h-[3.5rem] resize-y`} /></label>
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={pending} className={btn("primary")}><ClipboardList size={16} aria-hidden />{pending ? "Saving…" : "Save team sheet"}</button>
-        <button type="button" disabled={busy || !saved?.players.length} onClick={() => start(async () => setSent(await sendRemindersAction(matchId)))} title={saved?.players.length ? "Email everyone on the saved team sheet now" : "Save the team sheet first"} className={btn("secondary")}><Send size={16} aria-hidden />{busy ? "Sending…" : "Send reminder now"}</button>
-        <button type="button" disabled={busy} onClick={() => start(async () => setSent(await previewReminderAction(matchId)))} title="Email a copy to yourself only, nothing saved" className={btn("ghost")}><Eye size={16} aria-hidden />Email me a preview</button>
-        {missing.length > 0 && <span className="inline-flex items-center gap-1.5 text-sm text-loss"><MailWarning size={14} aria-hidden />{missing.length} picked without an email</span>}
+        {!friendly && <button type="button" disabled={busy || !saved?.players.length} onClick={() => start(async () => setSent(await sendRemindersAction(matchId)))} title={saved?.players.length ? "Email everyone on the saved team sheet now" : "Save the team sheet first"} className={btn("secondary")}><Send size={16} aria-hidden />{busy ? "Sending…" : "Send reminder now"}</button>}
+        {!friendly && <button type="button" disabled={busy} onClick={() => start(async () => setSent(await previewReminderAction(matchId)))} title="Email a copy to yourself only, nothing saved" className={btn("ghost")}><Eye size={16} aria-hidden />Email me a preview</button>}
+        {missing.length > 0 && !friendly && <span className="inline-flex items-center gap-1.5 text-sm text-loss"><MailWarning size={14} aria-hidden />{missing.length} picked without an email</span>}
       </div>
       {(sent ?? state) && <FormStatus tone={(sent ?? state)!.ok ? "ok" : "error"}>{(sent ?? state)!.message}</FormStatus>}
     </form>

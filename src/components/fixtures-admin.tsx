@@ -16,6 +16,8 @@ function FixtureRow({ f, seasonId, nextGw }: { f?: AdminFixture; seasonId: strin
   const [gone, setGone] = useState<ActionState>(null);
   const [busy, start] = useTransition();
   const note = gone ?? state;
+  // A friendly has no opponent and no type to choose: its two columns stay empty so the rows still line up.
+  const friendlies = seasonId === "FR";
   return (
     // Fixed column widths, so every row lines up whatever it contains; the bin's slot is reserved even when there is no bin.
     <form action={action} className="grid grid-cols-2 gap-2 border-b border-ink/8 py-3 lg:grid-cols-[3.5rem_9.25rem_5.5rem_minmax(0,1fr)_9.5rem_6rem_8.25rem] lg:items-end">
@@ -24,8 +26,8 @@ function FixtureRow({ f, seasonId, nextGw }: { f?: AdminFixture; seasonId: strin
       <label className={fieldClass}><span className="eyebrow">GW</span><input name="gw" defaultValue={f?.gw ?? nextGw} inputMode="numeric" className={`${inputClass} tabular`} /></label>
       <label className={fieldClass}><span className="eyebrow">Date</span><input name="date" type="date" defaultValue={f?.date ?? ""} className={`${inputClass} tabular`} /></label>
       <label className={fieldClass}><span className="eyebrow">Kick-off</span><input name="kickOff" defaultValue={f?.kickOff ?? ""} placeholder="20:15" className={`${inputClass} tabular`} /></label>
-      <label className={fieldClass}><span className="eyebrow">Opponent</span><input name="opponent" defaultValue={f?.opponent ?? ""} placeholder="Who we are playing" className={inputClass} /></label>
-      <Select label="Type" name="type" defaultValue={f?.type ?? ""} options={TYPES} />
+      {friendlies ? <span className="hidden lg:block"><input type="hidden" name="opponent" value="Friendly" /></span> : <label className={fieldClass}><span className="eyebrow">Opponent</span><input name="opponent" defaultValue={f?.opponent ?? ""} placeholder="Who we are playing" className={inputClass} /></label>}
+      {friendlies ? <span className="hidden lg:block"><input type="hidden" name="type" value="" /></span> : <Select label="Type" name="type" defaultValue={f?.type ?? ""} options={TYPES} />}
       <label className={fieldClass}><span className="eyebrow">Pitch £</span><input name="matchCost" defaultValue={f ? f.matchCost.toFixed(2) : ""} inputMode="decimal" placeholder="default" className={`${inputClass} tabular`} /></label>
       <div className="col-span-2 flex h-control items-center gap-2 lg:col-span-1">
         <button type="submit" disabled={pending} className={btn("primary", "sm", "min-w-[5.25rem]")}>{f ? <Save size={14} aria-hidden /> : <CalendarPlus size={14} aria-hidden />}{pending ? "…" : f ? "Save" : "Add"}</button>

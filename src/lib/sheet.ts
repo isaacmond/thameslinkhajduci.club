@@ -154,19 +154,23 @@ function parseSeasonTab(id: string, grid: Grid, opts: { friendlies?: boolean } =
     const opponent = rawOpponent ? canonicalOpponent(rawOpponent) : null;
     const date = isoDate(dates[col]);
     if (!opponent && !date) return;
-    const og = num(ours[col]), tg = num(theirs[col]);
-    const played = og !== null && tg !== null;
+    const type = str(types[col]) ?? (opts.friendlies ? "Friendly" : null);
+    // A friendly has no score and no opponent: the sheet's score only says that it was played.
+    const friendly = /friendly/i.test(type ?? "");
+    const sheetOurs = num(ours[col]), sheetTheirs = num(theirs[col]);
+    const og = friendly ? null : sheetOurs, tg = friendly ? null : sheetTheirs;
+    const played = sheetOurs !== null && sheetTheirs !== null;
     let result: Result | null = null;
     const rr = str(results[col]);
-    if (rr && /^[WDL]$/i.test(rr)) result = rr.toUpperCase() as Result;
+    if (friendly) result = null;
+    else if (rr && /^[WDL]$/i.test(rr)) result = rr.toUpperCase() as Result;
     else if (played) result = og! > tg! ? "W" : og! < tg! ? "L" : "D";
-    const type = str(types[col]) ?? (opts.friendlies ? "Friendly" : null);
     const lineup: PlayerMatchLine[] = [];
     for (const p of roster) {
       const pl = (apps.get(p)?.[gi] ?? 0) > 0;
-      const g = goals.get(p)?.[gi] ?? 0;
-      const a = assists.get(p)?.[gi] ?? 0;
-      if (pl || g || a) lineup.push({ player: p, played: pl || g > 0, goals: g, assists: a, cost: pl ? (num(cpp[col]) ?? 0) : 0 });
+      const sg = goals.get(p)?.[gi] ?? 0, sa = assists.get(p)?.[gi] ?? 0;
+      const g = friendly ? 0 : sg, a = friendly ? 0 : sa;
+      if (pl || sg || sa) lineup.push({ player: p, played: pl || sg > 0, goals: g, assists: a, cost: pl ? (num(cpp[col]) ?? 0) : 0 });
     }
     const goalsLogged = lineup.reduce((t, l) => t + l.goals, 0);
     const assistsLogged = lineup.reduce((t, l) => t + l.assists, 0);
@@ -174,9 +178,9 @@ function parseSeasonTab(id: string, grid: Grid, opts: { friendlies?: boolean } =
       id: `${id.toLowerCase()}-gw${gi + 1}`,
       seasonId: id, seasonNumber: number, gw: gi + 1, date,
       kickOff: timeOfDay(kos[col]),
-      opponent: opponent ?? "TBC",
+      opponent: friendly ? "Friendly" : opponent ?? "TBC",
       ourGoals: og, theirGoals: tg, result, played,
-      motm: str(motms[col]) ? canonicalName(str(motms[col])!) : null,
+      motm: !friendly && str(motms[col]) ? canonicalName(str(motms[col])!) : null,
       comment: str(comments[col]),
       type,
       countsForRecords: !type && !opts.friendlies,

@@ -3,7 +3,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import { Coins, Receipt } from "lucide-react";
 import { getData } from "@/lib/data";
-import { chronological, fmtDate, fmtMoney, scoreline } from "@/lib/stats";
+import { hasScore, chronological, fmtDate, fmtMoney, scoreline } from "@/lib/stats";
 import { Callout, Empty, PageHeader, Panel, PlayerLink, ResultPill, Stat, StatGrid, Tag } from "@/components/ui";
 import { PageTransition } from "@/components/page-transition";
 import { btn } from "@/components/button";
@@ -80,7 +80,7 @@ export default async function MoneyPage() {
             <table className="stats rows-first w-full sm:min-w-[560px]">
               <thead><tr><th className="col-fill">Opponent</th><th className="hidden sm:table-cell">Result</th><th className="num">Players</th><th className="num">Pitch</th><th className="num">Each</th><th className="hidden sm:table-cell">Date</th></tr></thead>
               <tbody>
-                {[...played, ...future.slice(0, 1)].map((m) => <tr key={m.id}><td className="col-fill"><span className="flex items-center gap-2"><Link href={`/matches/${m.id}`} className="link block min-w-0 truncate font-medium text-ink" title={m.opponent}>{m.opponent}</Link>{!m.played && <Tag size="sm" className="hidden shrink-0 sm:inline-flex">Next</Tag>}</span>{!m.played && <Tag size="sm" className="mt-1 sm:hidden">Next</Tag>}{m.played && <span className="mt-1 flex items-center gap-1.5 sm:hidden"><ResultPill result={m.result} size="xs" /><span className="tabular text-2xs text-muted">{scoreline(m)}</span></span>}</td><td className="hidden sm:table-cell"><ResultPill result={m.result} size="sm" />{m.played && <span className="ml-2 text-xs text-muted">{scoreline(m)}</span>}</td><td className="num">{m.played ? (m.billed ? m.billed.length : m.playersInGame) : "–"}</td><td className="num">{fmtMoney(m.matchCost)}</td><td className="num">{m.played && m.costPerPlayer ? fmtMoney(m.costPerPlayer) : "–"}</td><td className="hidden text-muted sm:table-cell">{fmtDate(m.date)}</td></tr>)}
+                {[...played, ...future.slice(0, 1)].map((m) => <tr key={m.id}><td className="col-fill"><span className="flex items-center gap-2"><Link href={`/matches/${m.id}`} className="link block min-w-0 truncate font-medium text-ink" title={m.opponent}>{m.opponent}</Link>{!m.played && <Tag size="sm" className="hidden shrink-0 sm:inline-flex">Next</Tag>}</span>{!m.played && <Tag size="sm" className="mt-1 sm:hidden">Next</Tag>}{m.played && hasScore(m) && <span className="mt-1 flex items-center gap-1.5 sm:hidden"><ResultPill result={m.result} size="xs" /><span className="tabular text-2xs text-muted">{scoreline(m)}</span></span>}</td><td className="hidden sm:table-cell">{m.played && !hasScore(m) ? <span className="text-xs text-muted">Played</span> : <><ResultPill result={m.result} size="sm" />{m.played && <span className="ml-2 text-xs text-muted">{scoreline(m)}</span>}</>}</td><td className="num">{m.played ? (m.billed ? m.billed.length : m.playersInGame) : "–"}</td><td className="num">{fmtMoney(m.matchCost)}</td><td className="num">{m.played && m.costPerPlayer ? fmtMoney(m.costPerPlayer) : "–"}</td><td className="hidden text-muted sm:table-cell">{fmtDate(m.date)}</td></tr>)}
               </tbody>
             </table>
           </div>

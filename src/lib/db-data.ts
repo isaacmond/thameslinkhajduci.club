@@ -3,6 +3,7 @@ import { getDb, schema, type Db } from "./db";
 import { assembleClubData, mergeExtras, recomputeSummary, rejectedPhotos, resultOf, safePhoto, seasonComplete } from "./assemble";
 import { SHEET_URL } from "./config";
 import { applyRingerLevies } from "./ringers";
+import { FRIENDLY_OPPONENT } from "./writes";
 import type { ClubData, Match, MoneyRow, Payment, PlayerMatchLine, Season, SeasonSummary, SquadExtra } from "./types";
 
 /**
@@ -39,7 +40,9 @@ export async function loadClubData(db: Db = getDb()): Promise<ClubData> {
     const order = new Map(roster.map((p, i) => [p, i]));
     const isFriendlies = s.id === "FR";
     const matches: Match[] = (matchesBySeason.get(s.id) ?? []).map((m) => {
-      const apps = (appsByMatch.get(m.id) ?? []).filter((a) => a.played || a.goals > 0 || a.assists > 0).sort((a, b) => (order.get(a.player) ?? 1e9) - (order.get(b.player) ?? 1e9) || a.player.localeCompare(b.player));
+      // A friendly has no score and no opponent: whatever older rows hold for goals, assists, man of the match or a name is not read.
+      const friendly = isFriendlies || /friendly/i.test(m.type ?? "");
+      const apps = (appsByMatch.get(m.id) ?? []).map((a) => (friendly ? { ...a, played: a.played || a.goals > 0, goals: 0, assists: 0 } : a)).filter((a) => a.played || a.goals > 0 || a.assists > 0).sort((a, b) => (order.get(a.player) ?? 1e9) - (order.get(b.player) ?? 1e9) || a.player.localeCompare(b.player));
       const playersInGame = m.playersInGame ?? apps.filter((a) => a.played || a.goals > 0).length + m.ringers;
       const matchCost = num(m.matchCost);
       // A bill set by hand (a friendly) replaces the head count: exactly those players pay, in equal shares, whether or not they played.
@@ -47,15 +50,17 @@ export async function loadClubData(db: Db = getDb()): Promise<ClubData> {
       const costPerPlayer = billed ? (billed.length ? matchCost / billed.length : 0) : playersInGame > 0 ? matchCost / playersInGame : 0;
       // Ringers are a head count, not names: heads on the pitch for the split who pay nothing; their share is the levy on the regulars (set below, once every season is in).
       const lineup: PlayerMatchLine[] = apps.map((a) => ({ player: a.player, played: a.played || a.goals > 0, goals: a.goals, assists: a.assists, cost: (billed ? charged.has(a.player) : a.played) ? costPerPlayer : 0 }));
-      const og = m.ourGoals, tg = m.theirGoals;
-      const played = og !== null && tg !== null;
-      const goalsLogged = lineup.reduce((t, l) => t + l.goals, m.ringerGoals), assistsLogged = lineup.reduce((t, l) => t + l.assists, m.ringerAssists);
+      const og = friendly ? null : m.ourGoals, tg = friendly ? null : m.theirGoals;
+      const ringerGoals = friendly ? 0 : m.ringerGoals, ringerAssists = friendly ? 0 : m.ringerAssists;
+      // A friendly is played once it has a line-up (or, for one recorded before scores were dropped, the score it was given).
+      const played = friendly ? lineup.some((l) => l.played) || m.ringers > 0 || (m.ourGoals !== null && m.theirGoals !== null) : og !== null && tg !== null;
+      const goalsLogged = lineup.reduce((t, l) => t + l.goals, ringerGoals), assistsLogged = lineup.reduce((t, l) => t + l.assists, ringerAssists);
       return {
-        id: m.id, seasonId: s.id, seasonNumber: s.number, gw: m.gw, date: m.date, kickOff: m.kickOff, opponent: m.opponent,
-        ourGoals: og, theirGoals: tg, result: resultOf(og, tg), played, motm: m.motm, comment: m.comment,
+        id: m.id, seasonId: s.id, seasonNumber: s.number, gw: m.gw, date: m.date, kickOff: m.kickOff, opponent: friendly ? FRIENDLY_OPPONENT : m.opponent,
+        ourGoals: og, theirGoals: tg, result: resultOf(og, tg), played, motm: friendly ? null : m.motm, comment: m.comment,
         type: m.type ?? (isFriendlies ? "Friendly" : null), countsForRecords: !m.type && !isFriendlies,
         scorersRecorded: og === 0 || goalsLogged > 0, assistsRecorded: og === 0 || assistsLogged > 0,
-        matchCost, playersInGame, costPerPlayer, lineup, ringers: m.ringers, ringerGoals: m.ringerGoals, ringerAssists: m.ringerAssists, levy: null, billed, paidBy: m.paidBy ?? null,
+        matchCost, playersInGame, costPerPlayer, lineup, ringers: m.ringers, ringerGoals, ringerAssists, levy: null, billed, paidBy: m.paidBy ?? null,
       };
     });
     const perPlayer = new Map<string, { apps: number; goals: number }>();

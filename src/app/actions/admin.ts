@@ -6,7 +6,7 @@ import { getData } from "@/lib/data";
 import { clean, rosterName, validEmailAddress } from "@/lib/admin-validation";
 import { addMember, applySubmission, deleteFixture, listMembers, rejectSubmission, removeMember, renamePlayer, saveSquad, setAdmin, updateProfile, upsertFixture, upsertSeason } from "@/lib/writes";
 import { uploadPlayerPhoto } from "@/lib/photo";
-import { POSITIONS, type Position } from "@/lib/submissions";
+import { isFriendly, POSITIONS, type Position } from "@/lib/submissions";
 import { sendReminderPreview, sendSquadReminders } from "@/lib/reminders";
 import { afterScoreRecorded, ballotsForNewMember, closeMotmPoll } from "@/lib/motm-polls";
 import { log } from "@/lib/log";
@@ -27,9 +27,10 @@ export async function approveSubmissionAction(id: number): Promise<ActionState> 
   if (!done) return fail("That one has already been dealt with.");
   purge();
   log("submission.approved", { id, kind: done.kind, by: s.member.player });
-  // An approved league result opens the man-of-the-match vote, exactly as a signed-in member's would have.
+  // An approved league result opens the man-of-the-match vote, exactly as a signed-in member's would have. A friendly has no vote and sends no emails.
   let motm = "";
-  if (done.kind === "score" && !done.payload.friendly) motm = await afterScoreRecorded(String(done.payload.matchId), s.member.player).then((r) => ` ${r.message}`).catch((err) => { console.error("motm poll:", err); return " Man-of-the-match ballots could not be sent; open the vote below."; });
+  const approvedFriendly = done.kind === "score" && (Boolean(done.payload.friendly) || isFriendly((await getData()).matches.find((x) => x.id === String(done.payload.matchId))));
+  if (done.kind === "score" && !approvedFriendly) motm = await afterScoreRecorded(String(done.payload.matchId), s.member.player).then((r) => ` ${r.message}`).catch((err) => { console.error("motm poll:", err); return " Man-of-the-match ballots could not be sent; open the vote below."; });
   revalidatePath("/admin");
   return { ok: true, message: `Recorded: ${done.summary}.${motm}` };
 }
@@ -157,7 +158,7 @@ export async function saveSquadAction(_prev: ActionState, form: FormData): Promi
   await saveSquad(matchId, players, clean(form.get("note"), 400) || null, s.email);
   revalidatePath("/admin"); revalidatePath(`/matches/${matchId}`);
   log("squad.saved", { matchId, players: players.length, by: s.member.player });
-  return { ok: true, message: players.length ? `Team sheet saved: ${players.length} for ${m.opponent}. Reminders go out the day before.` : `Team sheet cleared for ${m.opponent}.` };
+  return { ok: true, message: players.length ? `Team sheet saved: ${players.length} for ${isFriendly(m) ? "the friendly. Friendlies send no reminder emails." : `${m.opponent}. Reminders go out the day before.`}` : `Team sheet cleared for ${isFriendly(m) ? "the friendly" : m.opponent}.` };
 }
 
 export async function sendRemindersAction(matchId: string): Promise<ActionState> {

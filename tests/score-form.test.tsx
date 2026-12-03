@@ -45,16 +45,19 @@ describe("ScoreForm and the team sheet", () => {
     expect(html).toContain("The ringer&#x27;s £19.99");
     expect(html).not.toContain("Alex");
   });
-  it("a friendly that isn't listed asks for its date and opponent, and has no forfeit switch", () => {
+  it("a friendly that isn't listed asks for its date, and has no opponent, score, scorers or forfeit switch", () => {
     const html = renderToStaticMarkup(<ScoreForm fixtures={[fixture({})]} roster={roster} webhook={false} initialMatch="new-friendly" today="2026-12-01" payer="Isaac Mond" signedIn={{ player: "Isaac Mond", direct: true }} />);
     expect(html).toContain('type="date"');
     expect(html).toContain('value="2026-12-01"');
-    expect(html).toContain("Who the friendly was against");
+    expect(html).not.toContain("Opponent");
+    expect(html).not.toContain("Hajduci goals");
+    expect(html).not.toContain("goals for ");
+    expect(html).not.toContain("Man of the match");
     expect(html).toContain("Pitch fees");
     expect(html).toContain("Pitch cost");
     expect(html).toMatch(/<option value="Isaac Mond" selected="">/); // paid by defaults to the season's pitch payer
     expect(html).not.toContain("Forfeit, no match played");
-    expect(html).toContain("Say who the friendly was against."); // nothing can be sent until it has an opponent
+    expect(html).toContain("Tick who played."); // nothing can be sent until someone is ticked
   });
   it("a league fixture has no bill to set, only a way to add a friendly", () => {
     const html = renderToStaticMarkup(<ScoreForm fixtures={[fixture({})]} roster={roster} webhook={false} today="2026-12-01" />);
@@ -68,6 +71,9 @@ describe("ScoreForm and the team sheet", () => {
     expect(html).toContain('value="60.00"');
     expect(billedNames(html)).toEqual(["Ben Merrett", "Isaac Mond", "Phil Knott"]);
     expect(html).toContain("3 players billed");
+    expect(html).toContain("This friendly already has a line-up recorded");
+    expect(html).not.toContain("6–4");
+    expect(html).not.toContain("goals for Finn Cawley");
     expect(html).toContain("£20.00 each");
     expect(html).toContain("Bill the line-up");
     expect(html).toMatch(/<option value="Phil Knott" selected="">/);

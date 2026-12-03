@@ -16,7 +16,7 @@ import { SectionTitle, Tick } from "./ui";
 /**
  * `lineup` is who the records say played (roster players only); `ringers` how many outsiders played alongside them (a count, never names), with `ringerGoals`/`ringerAssists`; `expected` is the admin's team sheet, used to pre-tick names when there is no recorded line-up yet.
  * For a fixture typed Forfeit the line-up is the players charged for the pitch, and `matchCost` is what they split.
- * For a friendly the bill is set by hand: `matchCost` is what the pitch cost, `billed` who shares it (null: whoever played) and `paidBy` who paid up front.
+ * A friendly has no score and no opponent: the form asks only who played, how many ringers, and for the bill, which is set by hand: `matchCost` is what the pitch cost, `billed` who shares it (null: whoever played) and `paidBy` who paid up front.
  * `priorApps` counts each roster player's appearances in the league games before this one that make up the ringer-levy window (nine when this game joins the window itself, `counted`; ten for a friendly), so the form can show which absent regulars pick up a ringer's share.
  */
 export type SubmitFixture = { id: string; label: string; seasonId: string; gw: number; opponent: string; date: string | null; played: boolean; ourGoals: number | null; theirGoals: number | null; lineup: string[]; ringers: number; ringerGoals: number; ringerAssists: number; expected: string[]; scorers: Record<string, number>; assists: Record<string, number>; motm: string | null; type: string | null; matchCost: number; kickOff: string | null; priorApps: Record<string, number>; counted: boolean; billed?: string[] | null; paidBy?: string | null };
@@ -48,12 +48,11 @@ const shortDate = (iso: string | null) => fmtDate(iso, { day: "numeric", month: 
 export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = null, payer = null, today = "" }: { fixtures: SubmitFixture[]; roster: string[]; initialMatch?: string; webhook: boolean; signedIn?: SignedIn | null; payer?: string | null; today?: string }) {
   const first = initialMatch === NEW_FRIENDLY ? undefined : fixtures.find((f) => f.id === initialMatch) ?? fixtures.find((f) => !f.played) ?? fixtures[0];
   const [matchId, setMatchId] = useState(initialMatch === NEW_FRIENDLY ? NEW_FRIENDLY : first?.id ?? "");
-  // A friendly that is not on the fixture list yet: its date, kick-off and opponent are typed here and it is added with the result.
+  // A friendly that is not on the fixture list yet: its date and kick-off are typed here and it is added with the line-up.
   const adding = matchId === NEW_FRIENDLY;
   const [newDate, setNewDate] = useState(today);
   const [newKickOff, setNewKickOff] = useState("");
-  const [newOpponent, setNewOpponent] = useState("");
-  const draft: SubmitFixture = { id: NEW_FRIENDLY, label: "New friendly", seasonId: "FR", gw: 0, opponent: newOpponent.trim() || "Opponent", date: newDate || null, played: false, ourGoals: null, theirGoals: null, lineup: [], ringers: 0, ringerGoals: 0, ringerAssists: 0, expected: [], scorers: {}, assists: {}, motm: null, type: "Friendly", matchCost: 0, kickOff: newKickOff || null, priorApps: {}, counted: false };
+  const draft: SubmitFixture = { id: NEW_FRIENDLY, label: "New friendly", seasonId: "FR", gw: 0, opponent: "Friendly", date: newDate || null, played: false, ourGoals: null, theirGoals: null, lineup: [], ringers: 0, ringerGoals: 0, ringerAssists: 0, expected: [], scorers: {}, assists: {}, motm: null, type: "Friendly", matchCost: 0, kickOff: newKickOff || null, priorApps: {}, counted: false };
   const fx = adding ? draft : fixtures.find((f) => f.id === matchId);
   const [cost, setCost] = useState(billOf(first).cost);
   const [billed, setBilled] = useState<Set<string> | null>(billOf(first).billed);
@@ -96,12 +95,12 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
   /** No ringers, no ringer goals or assists. */
   const setRingerCount = (n: number) => { setRingers(n); if (!n) { setRingerGoals(0); setRingerAssists(0); } };
   const problems: string[] = [];
-  if (!forfeit && goalsLogged > ours) problems.push(`Scorers add up to ${goalsLogged}, but we scored ${ours}.`);
-  if (!forfeit && assistsLogged > ours) problems.push("More assists than goals.");
+  // A friendly's bill: the pitch cost shared equally between exactly the ticked players, who start out as whoever played. It has no score, so nothing to add up.
+  const friendly = isFriendly(fx) && !forfeit;
+  if (!forfeit && !friendly && goalsLogged > ours) problems.push(`Scorers add up to ${goalsLogged}, but we scored ${ours}.`);
+  if (!forfeit && !friendly && assistsLogged > ours) problems.push("More assists than goals.");
   if (!signedIn && who.trim().length < 2) problems.push("Add your name.");
   if (!fx) problems.push("Pick a fixture.");
-  // A friendly's bill: the pitch cost shared equally between exactly the ticked players, who start out as whoever played.
-  const friendly = isFriendly(fx) && !forfeit;
   const billCost = parsePounds(cost);
   const billedList = roster.filter((n) => (billed ?? played).has(n));
   const billEach = billedList.length ? billCost / billedList.length : 0;
@@ -109,9 +108,9 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
   if (adding) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) problems.push("Pick the date of the friendly.");
     else if (today && newDate > today) problems.push("That date is in the future.");
-    if (newOpponent.trim().length < 2) problems.push("Say who the friendly was against.");
     if (newKickOff && !/^([01]\d|2[0-3]):[0-5]\d$/.test(newKickOff)) problems.push("Kick-off should look like 20:15.");
   }
+  if (friendly && fx && played.size === 0) problems.push("Tick who played.");
   if (friendly && !(Number.isFinite(billCost) && billCost >= 0 && billCost <= 500)) problems.push("Pitch cost is a number of pounds.");
   const canSubmit = problems.length === 0 && !busy;
 
@@ -119,7 +118,7 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
     if (!canSubmit || !fx) return;
     setBusy(true); setResult(null);
     try {
-      const r = await fetch("/api/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ match: fx.id, ours, theirs, scorers: forfeit ? {} : scorers, assists: forfeit ? {} : assists, played: [...played], ringers: forfeit ? 0 : ringers, ringerGoals: forfeit ? 0 : ringerGoals, ringerAssists: forfeit ? 0 : ringerAssists, motm: forfeit ? null : motm || null, forfeit, submittedBy: who, note, website, ...(adding ? { friendly: { date: newDate, kickOff: newKickOff, opponent: newOpponent } } : {}), ...(friendly ? { matchCost: billCost, billed: billedList, paidBy: paidBy || null } : {}) }) });
+      const r = await fetch("/api/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ match: fx.id, ...(friendly ? {} : { ours, theirs, scorers: forfeit ? {} : scorers, assists: forfeit ? {} : assists, ringerGoals: forfeit ? 0 : ringerGoals, ringerAssists: forfeit ? 0 : ringerAssists, motm: forfeit ? null : motm || null }), played: [...played], ringers: forfeit ? 0 : ringers, forfeit, submittedBy: who, note, website, ...(adding ? { friendly: { date: newDate, kickOff: newKickOff } } : {}), ...(friendly ? { matchCost: billCost, billed: billedList, paidBy: paidBy || null } : {}) }) });
       setResult((await r.json()) as SubmitResult);
     } catch { setResult({ ok: false, error: "Couldn't reach the server. Try again." }); }
     setBusy(false);
@@ -150,8 +149,8 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
     // The game is in; the next job is finding out who is free for the one after it.
     const nextUp = fx ? fixtures.filter((f) => !f.played && !isForfeit(f) && f.id !== fx.id && (f.date ?? "9999") >= (fx.date ?? "")).sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"))[0] : undefined;
     return (
-      <SubmissionResult result={result} onEdit={editResult} extra={nextUp && <PollButton fixture={nextUp} label={`Ask who's playing ${nextUp.seasonId === "FR" ? "the friendly" : `GW${nextUp.gw}`} v ${nextUp.opponent}`} size="sm" />}>
-        {fx && <SummaryCard className="mt-4" label={`${fx.seasonId === "FR" ? "Friendly" : `${fx.seasonId} · GW${fx.gw}`} · ${shortDate(fx.date)}`} title={forfeit ? `Forfeit v ${fx.opponent}` : `Hajduci ${ours}–${theirs} ${fx.opponent}`} detail={result.applied ? "Recorded" : "Waiting for the admin to approve"} />}
+      <SubmissionResult result={result} onEdit={editResult} extra={nextUp && <PollButton fixture={nextUp} label={isFriendly(nextUp) ? "Ask who's playing the friendly" : `Ask who's playing GW${nextUp.gw} v ${nextUp.opponent}`} size="sm" />}>
+        {fx && <SummaryCard className="mt-4" label={`${fx.seasonId === "FR" ? "Friendly" : `${fx.seasonId} · GW${fx.gw}`} · ${shortDate(fx.date)}`} title={friendly ? `Friendly · ${played.size + ringers} played` : forfeit ? `Forfeit v ${fx.opponent}` : `Hajduci ${ours}–${theirs} ${fx.opponent}`} detail={result.applied ? "Recorded" : "Waiting for the admin to approve"} />}
       </SubmissionResult>
     );
   }
@@ -160,24 +159,23 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
     <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <div className="card card-pad grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
         <Select label="Fixture" value={matchId} onChange={pick} options={[...fixtures.map((f) => ({ value: f.id, label: f.label })), { value: NEW_FRIENDLY, label: "A friendly that isn't listed…" }]} className="min-w-0" />
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-3 text-xs sm:gap-4">
+        {!isFriendly(fx) && <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-3 text-xs sm:gap-4">
           <div className="min-w-0"><p className="eyebrow mb-1 truncate">Hajduci</p><Counter value={ours} onChange={setOurs} label="Hajduci goals" /></div>
           <span className="flex h-control items-center text-2xl text-muted">–</span>
           <div className="min-w-0"><p className="eyebrow mb-1 truncate" title={fx?.opponent}>{fx?.opponent ?? "Them"}</p><Counter value={theirs} onChange={setTheirs} label="opponent goals" /></div>
-        </div>
+        </div>}
         {adding && (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[10.5rem_10rem_minmax(0,1fr)] lg:col-span-2">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[10.5rem_10rem] lg:col-span-2">
             <label className={fieldClass}><span className="eyebrow">Date</span><input type="date" value={newDate} max={today || undefined} onChange={(e) => setNewDate(e.target.value)} required className={`${inputClass} tabular`} /></label>
             <label className={fieldClass}><span className="eyebrow">Kick-off (optional)</span><input value={newKickOff} onChange={(e) => setNewKickOff(e.target.value)} placeholder="20:15" maxLength={5} inputMode="numeric" className={`${inputClass} tabular`} /></label>
-            <label className={`${fieldClass} col-span-2 sm:col-span-1`}><span className="eyebrow">Opponent</span><input value={newOpponent} onChange={(e) => setNewOpponent(e.target.value)} required maxLength={60} placeholder="Who the friendly was against" className={inputClass} /></label>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 lg:col-span-2">
           {!isFriendly(fx) && <Switch checked={forfeit} onChange={toggleForfeit} label={<span className={clsx(forfeit && "text-ink")}>Forfeit, no match played</span>} />}
           {forfeit && <p className="text-xs text-muted">Enter the score the league awarded, usually {AWARDED.theirs}–{AWARDED.ours}.</p>}
-          {adding ? <p className="text-xs text-muted">It joins the friendlies with this result. Friendlies never count for the league records.</p> : <button type="button" onClick={() => pick(NEW_FRIENDLY)} className="focus-ring link ml-auto text-xs">Add a friendly</button>}
+          {adding ? <p className="text-xs text-muted">It joins the friendlies. A friendly has no score and no opponent, only who played and what the pitch cost.</p> : <button type="button" onClick={() => pick(NEW_FRIENDLY)} className="focus-ring link ml-auto text-xs">Add a friendly</button>}
         </div>
-        {fx?.played && <FormStatus tone="error" className="lg:col-span-2">This game already has {isForfeit(fx) ? "a forfeit" : "a score"} recorded{isForfeit(fx) ? "" : ` (${fx.ourGoals}–${fx.theirGoals})`}. This will replace it.</FormStatus>}
+        {fx?.played && <FormStatus tone="error" className="lg:col-span-2">{isFriendly(fx) ? "This friendly already has a line-up recorded" : <>This game already has {isForfeit(fx) ? "a forfeit" : "a score"} recorded{isForfeit(fx) ? "" : ` (${fx.ourGoals}–${fx.theirGoals})`}</>}. This will replace it.</FormStatus>}
       </div>
 
       {forfeit ? (
@@ -197,7 +195,7 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
         </div>
       ) : (
       <div className="card card-pad">
-        <SectionTitle sub={<>Tap the players who played, then add goals and assists. {goalsLogged} of {ours} goals assigned.</>}>Line-up</SectionTitle>
+        <SectionTitle sub={friendly ? <>Tap the players who played. {played.size} ticked.</> : <>Tap the players who played, then add goals and assists. {goalsLogged} of {ours} goals assigned.</>}>Line-up</SectionTitle>
         {fromSheet && (
           <p className="well mb-3 flex flex-wrap items-start gap-x-2 gap-y-1 px-3 py-2 text-xs text-ink/90" role="status">
             <span className="icon-line text-accent" aria-hidden><ClipboardList size={14} /></span>
@@ -209,14 +207,14 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
           {roster.map((n) => { const on = played.has(n); return (
             <li key={n} className={clsx("flex items-center gap-2 rounded-xl border pr-3 transition-colors", on ? "chip-on" : "chip-off border-ink/10")}>
               <button type="button" onClick={() => togglePlayed(n)} aria-pressed={on} className="focus-ring flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-xl py-2.5 pl-3 text-left text-sm hover:text-ink"><Tick on={on} /><span className="truncate">{n}</span></button>
-              {on && <span className="eyebrow eyebrow-sm flex shrink-0 items-center gap-1"><span>G</span><MiniCounter label={`goals for ${n}`} value={scorers[n] ?? 0} onChange={(v) => setCount(scorers, setScorers, n, v)} /><span className="ml-1">A</span><MiniCounter label={`assists for ${n}`} value={assists[n] ?? 0} onChange={(v) => setCount(assists, setAssists, n, v)} /></span>}
+              {on && !friendly && <span className="eyebrow eyebrow-sm flex shrink-0 items-center gap-1"><span>G</span><MiniCounter label={`goals for ${n}`} value={scorers[n] ?? 0} onChange={(v) => setCount(scorers, setScorers, n, v)} /><span className="ml-1">A</span><MiniCounter label={`assists for ${n}`} value={assists[n] ?? 0} onChange={(v) => setCount(assists, setAssists, n, v)} /></span>}
             </li>); })}
         </ul>
         <div className="mt-5 border-t border-ink/10 pt-4">
-          <SectionTitle as="h3" size="sm" sub={friendly ? <>How many players came from outside the squad, and what they scored. They aren&apos;t billed.</> : <>How many players came from outside the squad, and what they scored. They don&apos;t pay; their share goes to the regulars who weren&apos;t playing.</>}>Ringers</SectionTitle>
+          <SectionTitle as="h3" size="sm" sub={friendly ? <>How many players came from outside the squad. They aren&apos;t billed.</> : <>How many players came from outside the squad, and what they scored. They don&apos;t pay; their share goes to the regulars who weren&apos;t playing.</>}>Ringers</SectionTitle>
           <div className={clsx("flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-3 py-2", ringers ? "chip-on" : "chip-off border-ink/10")}>
             <span className="eyebrow eyebrow-sm flex items-center gap-1.5"><span>Ringers</span><MiniCounter label="ringers" value={ringers} max={MAX_RINGERS} onChange={setRingerCount} /></span>
-            {ringers > 0 && <span className="eyebrow eyebrow-sm flex items-center gap-1"><span>G</span><MiniCounter label="goals by ringers" value={ringerGoals} onChange={setRingerGoals} /><span className="ml-1">A</span><MiniCounter label="assists by ringers" value={ringerAssists} onChange={setRingerAssists} /></span>}
+            {ringers > 0 && !friendly && <span className="eyebrow eyebrow-sm flex items-center gap-1"><span>G</span><MiniCounter label="goals by ringers" value={ringerGoals} onChange={setRingerGoals} /><span className="ml-1">A</span><MiniCounter label="assists by ringers" value={ringerAssists} onChange={setRingerAssists} /></span>}
           </div>
           {ringers > 0 && !friendly && (
             <p className="well mt-3 px-3 py-2 text-xs text-ink/90" role="status">
@@ -255,14 +253,14 @@ export function ScoreForm({ fixtures, roster, initialMatch, webhook, signedIn = 
       )}
 
       <div className="card card-pad grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {forfeit ? <label className={fieldClass}><span className="eyebrow">Why (optional)</span><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} className={inputClass} /></label> : <Select label={fx?.seasonId === "FR" || fx?.type ? "Man of the match (optional)" : "Man of the match (optional, the players vote)"} value={motm} onChange={setMotm} options={[{ value: "", label: "Not chosen" }, ...(playedList.length ? playedList : roster).map((n) => ({ value: n, label: n }))]} />}
+        {forfeit ? <label className={fieldClass}><span className="eyebrow">Why (optional)</span><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} className={inputClass} /></label> : friendly ? null : <Select label={fx?.seasonId === "FR" || fx?.type ? "Man of the match (optional)" : "Man of the match (optional, the players vote)"} value={motm} onChange={setMotm} options={[{ value: "", label: "Not chosen" }, ...(playedList.length ? playedList : roster).map((n) => ({ value: n, label: n }))]} />}
         {signedIn ? <SignedInNote signedIn={signedIn} /> : <label className={fieldClass}><span className="eyebrow">Your name</span><input value={who} onChange={(e) => setWho(e.target.value)} required maxLength={40} placeholder="Your name" className={inputClass} /></label>}
-        {!forfeit && <label className={`${fieldClass} sm:col-span-2`}><span className="eyebrow">Comment (optional)</span><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="A line about the match" className={inputClass} /></label>}
+        {!forfeit && <label className={`${fieldClass} sm:col-span-2`}><span className="eyebrow">Comment (optional)</span><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder={friendly ? "A line about the night" : "A line about the match"} className={inputClass} /></label>}
         <input type="text" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden className="hidden" name="website" />
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={!canSubmit} className={btn("primary", "md")}><Send size={16} aria-hidden />{busy ? (signedIn?.direct ? "Recording…" : "Preparing…") : forfeit ? `${verb} the forfeit` : signedIn?.direct ? "Record the result" : webhook ? "Submit for approval" : "Prepare the request"}</button>
+        <button type="submit" disabled={!canSubmit} className={btn("primary", "md")}><Send size={16} aria-hidden />{busy ? (signedIn?.direct ? "Recording…" : "Preparing…") : forfeit ? `${verb} the forfeit` : friendly ? `${verb} the friendly` : signedIn?.direct ? "Record the result" : webhook ? "Submit for approval" : "Prepare the request"}</button>
         {problems.length > 0 && <FormStatus tone="error">{problems[0]}</FormStatus>}
         {result && !result.ok && <FormStatus tone="error" role="alert">{result.error}</FormStatus>}
         <p className="ml-auto text-xs text-muted">{signedIn?.direct ? "Recorded straight away." : "Sent to the admin for approval."}</p>

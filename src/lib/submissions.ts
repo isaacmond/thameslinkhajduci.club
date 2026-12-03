@@ -53,9 +53,11 @@ export function ringersLine(n: number, goals: number, assists: number): string {
 /**
  * `forfeit`: we did not play. `played` is then the players charged for the pitch, and scorers, assists and MOTM are ignored.
  * `ringers`: how many outside players were borrowed for the night (a count, never names), with what they scored and set up.
+ * `friendly`: a friendly has no score and no opponent, so no scorers, assists or man of the match either: it is a date, who played and the pitch bill. `ours` and `theirs` are then null.
  */
-export type ScoreValue = { ours: number; theirs: number; scorers: Record<string, number>; assists: Record<string, number>; played: string[]; ringers: number; ringerGoals: number; ringerAssists: number; motm: string | null; note: string; submittedBy: string; forfeit: boolean };
-export function validateScore(body: Record<string, unknown>, known: (name: string) => boolean): { ok: true; value: ScoreValue } | { ok: false; error: string } {
+export type ScoreValue = { ours: number | null; theirs: number | null; scorers: Record<string, number>; assists: Record<string, number>; played: string[]; ringers: number; ringerGoals: number; ringerAssists: number; motm: string | null; note: string; submittedBy: string; forfeit: boolean };
+export function validateScore(body: Record<string, unknown>, known: (name: string) => boolean, opts: { friendly?: boolean } = {}): { ok: true; value: ScoreValue } | { ok: false; error: string } {
+  if (opts.friendly) return validateFriendlyGame(body, known);
   const ours = body.ours, theirs = body.theirs;
   if (!isCount(ours) || !isCount(theirs)) return { ok: false, error: "Scores must be whole numbers between 0 and 30." };
   const forfeit = body.forfeit === true;
@@ -78,12 +80,26 @@ export function validateScore(body: Record<string, unknown>, known: (name: strin
   if (submittedBy.length < 2) return { ok: false, error: "Tell us who you are." };
   return { ok: true, value: { ours, theirs, scorers, assists, played, ringers, ringerGoals, ringerAssists, motm, note: clean(body.note, 200), submittedBy, forfeit } };
 }
+/** A friendly: who played and how many ringers. Anything about a score in the request is ignored. */
+function validateFriendlyGame(body: Record<string, unknown>, known: (name: string) => boolean): { ok: true; value: ScoreValue } | { ok: false; error: string } {
+  const ringers = body.ringers === undefined || body.ringers === null ? 0 : body.ringers;
+  if (!isCount(ringers)) return { ok: false, error: "Ringers are a whole number." };
+  if (ringers > MAX_RINGERS) return { ok: false, error: `No more than ${MAX_RINGERS} ringers.` };
+  const played = [...new Set((Array.isArray(body.played) ? body.played : []).map((s) => clean(s, 40)))].filter(Boolean);
+  const unknown = played.filter((n) => !known(n));
+  if (unknown.length) return { ok: false, error: `Not on the roster: ${unknown.join(", ")}. Add them under "New player" first, or count them as a ringer.` };
+  if (!played.length) return { ok: false, error: "Tick who played." };
+  if (played.length + ringers > 30) return { ok: false, error: "Too many players for one match." };
+  const submittedBy = clean(body.submittedBy, 40);
+  if (submittedBy.length < 2) return { ok: false, error: "Tell us who you are." };
+  return { ok: true, value: { ours: null, theirs: null, scorers: {}, assists: {}, played, ringers, ringerGoals: 0, ringerAssists: 0, motm: null, note: clean(body.note, 200), submittedBy, forfeit: false } };
+}
 /** What the fixture select sends for a friendly that is not on the list yet. */
 export const NEW_FRIENDLY = "new-friendly";
 export const isFriendly = (m: { seasonId: string; type?: string | null } | null | undefined) => Boolean(m && (m.seasonId === "FR" || /friendly/i.test(m.type ?? "")));
 const pounds = (v: unknown) => (typeof v === "string" ? (v.trim() ? Number(v.replace(/[£,\s]/g, "")) : 0) : v === undefined || v === null ? 0 : v);
 
-/** The details of a friendly being added with its result: when, and against whom. It has been played, so the date is not in the future. */
+/** The details of a friendly being added: when it was. It has been played, so the date is not in the future. A friendly has no opponent. */
 export function validateFriendly(body: Record<string, unknown>, today: string): { ok: true; value: NewFriendly } | { ok: false; error: string } {
   const f = (body.friendly && typeof body.friendly === "object" ? body.friendly : {}) as Record<string, unknown>;
   const date = clean(f.date, 10);
@@ -92,9 +108,7 @@ export function validateFriendly(body: Record<string, unknown>, today: string): 
   if (daysBetween(date, today) > 400) return { ok: false, error: "That friendly is more than a year old. Ask the admin directly." };
   const kickOff = clean(f.kickOff, 5) || null;
   if (kickOff && !/^([01]\d|2[0-3]):[0-5]\d$/.test(kickOff)) return { ok: false, error: "Kick-off should look like 20:15." };
-  const opponent = clean(f.opponent, 60);
-  if (opponent.length < 2) return { ok: false, error: "Say who the friendly was against." };
-  return { ok: true, value: { date, kickOff, opponent } };
+  return { ok: true, value: { date, kickOff } };
 }
 
 /** A friendly's bill: what the pitch cost, who shares it (equally, and only them), and who paid for it up front. */
@@ -128,12 +142,26 @@ export function forfeitBill(payers: string[], matchCost: number | undefined): st
   return `Paying for it: ${payers.join(", ")}${cost > 0 ? ` · ${fmtMoney(cost / payers.length)} each of ${fmtMoney(cost)}` : ""}`;
 }
 /** `levy`: how the ringers' share of the pitch will be spread, worked out by the caller from the records; it only decorates the message. */
-/** `extra.bill`: a friendly's pitch cost and who shares it, which replaces the head-count split. `extra.friendly`: the fixture does not exist yet and is added with the result. */
+/** `extra.bill`: a friendly's pitch cost and who shares it, which replaces the head-count split. `extra.friendly`: the fixture does not exist yet and is added with the line-up. */
 export function buildScoreMessage(v: ScoreValue, m: Pick<Match, "id" | "seasonId" | "gw" | "opponent" | "date" | "played"> & Partial<Pick<Match, "matchCost">>, when: string, levy: string | null = null, extra: { bill?: Bill | null; friendly?: NewFriendly | null } = {}): Built<ScoreChange> {
   const bill = v.forfeit ? null : extra.bill ?? null, friendly = extra.friendly ?? null;
   const billChange = { ...(friendly ? { friendly } : {}), ...(bill ? { matchCost: bill.cost, billed: bill.billed, paidBy: bill.paidBy } : {}) };
   const list = (o: Record<string, number>) => Object.entries(o).map(([n, c]) => `${n}${c > 1 ? ` ×${c}` : ""}`).join(", ");
   const fixture = `${fixtureLabel(m)} · ${when}`;
+  if (isFriendly(m)) {
+    const summary = `Friendly · ${when}`;
+    const lines = [
+      `FRIENDLY${m.played ? " (correction)" : ""}`,
+      summary,
+      v.played.length ? `Played: ${v.played.join(", ")}` : null,
+      v.ringers ? `Ringers: ${v.ringers}` : null,
+      bill && bill.cost > 0 ? `Pitch: ${fmtMoney(bill.cost)}${bill.paidBy ? `, paid by ${bill.paidBy}` : ""}` : null,
+      bill ? billLine(bill.billed, bill.cost) : null,
+      v.note ? `Note: ${v.note}` : null,
+      `Submitted by ${v.submittedBy}`,
+    ].filter((l): l is string => l !== null);
+    return { kind: "score", subject: `Friendly: ${summary}`, summary, text: lines.join("\n"), submittedBy: v.submittedBy, change: { matchId: m.id, ours: null, theirs: null, scorers: {}, assists: {}, played: v.played, motm: null, comment: v.note || null, ...(v.ringers ? { ringers: v.ringers } : {}), ...billChange } };
+  }
   if (v.forfeit) {
     const summary = `Forfeit v ${m.opponent} · ${fixture}`;
     const lines = [

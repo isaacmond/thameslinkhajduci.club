@@ -4,7 +4,13 @@ import { londonToday } from "./time";
 export const fmtDate = (iso: string | null, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" }) =>
   iso ? new Date(iso + "T12:00:00").toLocaleDateString("en-GB", opts).replace(/\bSept\b/, "Sep").replace(/^(\w+),/, "$1") : "TBC";
 export const fmtMoney = (n: number) => `£${n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-export const scoreline = (m: Pick<Match, "played" | "ourGoals" | "theirGoals">) => (m.played ? `${m.ourGoals}–${m.theirGoals}` : "–");
+/** A friendly is played without a score, so "played" alone does not mean there is one to show. */
+export const hasScore = (m: Pick<Match, "ourGoals" | "theirGoals">) => m.ourGoals !== null && m.theirGoals !== null;
+export const scoreline = (m: Pick<Match, "played" | "ourGoals" | "theirGoals">) => (m.played && hasScore(m) ? `${m.ourGoals}–${m.theirGoals}` : "–");
+/** A friendly has no opponent and no score. */
+export const isFriendlyMatch = (m: { seasonId: string; type?: string | null }) => m.seasonId === "FR" || /friendly/i.test(m.type ?? "");
+/** "Hajduci 3–1 Monaco", "Hajduci v Monaco" before it is played, and plain "Friendly" for a friendly. */
+export const matchTitle = (m: Pick<Match, "seasonId" | "type" | "played" | "ourGoals" | "theirGoals" | "opponent">, us = "Hajduci") => (isFriendlyMatch(m) ? "Friendly" : m.played && hasScore(m) ? `${us} ${m.ourGoals}–${m.theirGoals} ${m.opponent}` : `${us} v ${m.opponent}`);
 export const ppg = (s: { won: number; drawn: number; played: number }) => (s.played ? +((s.won * 3 + s.drawn) / s.played).toFixed(2) : 0);
 export const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 export const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);

@@ -147,8 +147,8 @@ describe("scores", () => {
 });
 
 describe("friendlies", () => {
-  it("takes the date, kick-off and opponent of a friendly that has been played", () => {
-    expect(validateFriendly({ friendly: { date: "2026-09-01", kickOff: "19:00", opponent: "  The  Dog & Duck " } }, today)).toEqual({ ok: true, value: { date: "2026-09-01", kickOff: "19:00", opponent: "The Dog & Duck" } });
+  it("takes the date and kick-off of a friendly that has been played, and no opponent", () => {
+    expect(validateFriendly({ friendly: { date: "2026-09-01", kickOff: "19:00", opponent: "  The  Dog & Duck " } }, today)).toEqual({ ok: true, value: { date: "2026-09-01", kickOff: "19:00" } });
     expect(validateFriendly({ friendly: { date: today, opponent: "Old Ivy" } }, today)).toMatchObject({ ok: true, value: { kickOff: null } });
   });
   it.each([
@@ -157,7 +157,6 @@ describe("friendlies", () => {
     [{ friendly: { date: "2026-09-05", opponent: "Old Ivy" } }, /future/],
     [{ friendly: { date: "2025-01-01", opponent: "Old Ivy" } }, /more than a year/],
     [{ friendly: { date: "2026-09-01", kickOff: "7pm", opponent: "Old Ivy" } }, /20:15/],
-    [{ friendly: { date: "2026-09-01", opponent: "X" } }, /against/],
   ])("rejects %j", (body, error) => {
     const r = validateFriendly(body, today);
     expect(r.ok).toBe(false);
@@ -180,11 +179,19 @@ describe("friendlies", () => {
     if (!r.ok) expect(r.error).toMatch(error);
   });
   it("the message and the change carry the new fixture and its bill, and the ringers' share is not levied", () => {
-    const v = validateScore({ ours: 6, theirs: 4, scorers: { "Phil Knott": 3 }, played: ["Phil Knott", "Seb Burgess"], ringers: 1, ringerGoals: 1, submittedBy: "Isaac" }, (n) => roster.includes(n));
+    // whatever the request says about a score, scorers or a man of the match is dropped: a friendly has none
+    const v = validateScore({ ours: 6, theirs: 4, scorers: { "Phil Knott": 3 }, motm: "Phil Knott", played: ["Phil Knott", "Seb Burgess"], ringers: 1, ringerGoals: 1, submittedBy: "Isaac" }, (n) => roster.includes(n), { friendly: true });
     if (!v.ok) throw new Error(v.error);
-    const friendly = { date: "2026-09-01", kickOff: null, opponent: "Old Ivy" };
-    const m = buildScoreMessage(v.value, { id: "", seasonId: "FR", gw: 2, opponent: "Old Ivy", date: "2026-09-01", played: false }, "Tue 1 Sep", null, { bill: { cost: 60, billed: ["Phil Knott", "Isaac Mond"], paidBy: "Isaac Mond" }, friendly });
-    expect(m.summary).toBe("Hajduci 6–4 Old Ivy · Friendly 2 · Tue 1 Sep");
+    expect(v.value).toMatchObject({ ours: null, theirs: null, scorers: {}, assists: {}, motm: null, ringers: 1, ringerGoals: 0, forfeit: false });
+    const friendly = { date: "2026-09-01", kickOff: null };
+    const m = buildScoreMessage(v.value, { id: "", seasonId: "FR", gw: 2, opponent: "Friendly", date: "2026-09-01", played: false }, "Tue 1 Sep", null, { bill: { cost: 60, billed: ["Phil Knott", "Isaac Mond"], paidBy: "Isaac Mond" }, friendly });
+    expect(m.summary).toBe("Friendly · Tue 1 Sep");
+    expect(m.subject).toBe("Friendly: Friendly · Tue 1 Sep");
+    expect(m.text).toContain("Played: Phil Knott, Seb Burgess");
+    expect(m.text).toContain("Ringers: 1");
+    expect(m.text).not.toMatch(/Scorers|6–4|Man of the match/);
+    expect(m.change).toMatchObject({ ours: null, theirs: null, scorers: {}, motm: null });
+    expect(validateScore({ played: [], submittedBy: "Isaac" }, (n) => roster.includes(n), { friendly: true })).toEqual({ ok: false, error: "Tick who played." });
     expect(m.text).toContain("Pitch: £60.00, paid by Isaac Mond");
     expect(m.text).toContain("Billed: Phil Knott, Isaac Mond · £30.00 each");
     expect(m.text).not.toContain("Ringers' share");

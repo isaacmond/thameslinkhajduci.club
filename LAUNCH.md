@@ -71,7 +71,7 @@ Email and password, hosted by WorkOS. Members sign in from the header; the first
 
 ## Friendlies
 
-Friendlies inside a season: add the fixture in the seasons & fixtures editor with type **Friendly**. Friendlies outside any season live in the `FR` season. They appear on `/matches`, `/seasons/friendlies` and player match logs, and never count towards records.
+Friendlies inside a season: add the fixture in the seasons & fixtures editor with type **Friendly**. Friendlies outside any season live in the `FR` season. They appear on `/matches`, `/seasons/friendlies` and player match logs, and never count towards records. A friendly has no score and no opponent: it is a date, who played and the pitch bill, so the score form asks for nothing else and whatever older rows hold for a score, scorers, a man of the match or an opponent's name is not read. Friendlies send no emails: no note to the admin when one is recorded or queued (check the queue on `/admin`), no man-of-the-match ballots and no team-sheet reminders.
 
 ## Operating the site
 

@@ -2,7 +2,7 @@ import { ImageResponse } from "next/og";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getData } from "@/lib/data";
-import { fmtDate, gwLabel } from "@/lib/stats";
+import { hasScore, isFriendlyMatch, fmtDate, gwLabel } from "@/lib/stats";
 import { resultWord } from "@/lib/captions";
 import { display, OG, ogFonts, serifFont } from "@/lib/og-font";
 
@@ -18,9 +18,10 @@ export default async function Image({ params }: { params: Promise<{ id: string }
   const { id } = await params;
   const data = await getData();
   const m = data.matches.find((x) => x.id === id);
-  const season = m ? data.seasons.find((s) => s.id === m.seasonId) : undefined;
+  const season = m ? (m.seasonId === "FR" ? data.friendlies ?? undefined : data.seasons.find((s) => s.id === m.seasonId)) : undefined;
   const scorers = m ? m.lineup.filter((l) => l.goals > 0).sort((a, b) => b.goals - a.goals).map((l) => `${l.player}${l.goals > 1 ? ` (${l.goals})` : ""}`).join(", ") : "";
-  const opponent = m ? (/^forfeit$/i.test(m.opponent) ? "Nobody (forfeit)" : m.opponent) : "Unknown";
+  // A friendly has no opponent: the card reads "Thameslink Hajduci v Friends".
+  const opponent = m ? (isFriendlyMatch(m) ? "Friends" : /^forfeit$/i.test(m.opponent) ? "Nobody (forfeit)" : m.opponent) : "Unknown";
   const crest = await readFile(join(process.cwd(), "public/crest.png")).then((b) => `data:image/png;base64,${b.toString("base64")}`).catch(() => null);
   const font = await serifFont();
   return new ImageResponse(
@@ -32,7 +33,7 @@ export default async function Image({ params }: { params: Promise<{ id: string }
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 40, marginTop: 64 }}>
           <div style={{ display: "flex", flex: 1, fontSize: 64, lineHeight: 1, textAlign: "right", justifyContent: "flex-end", fontFamily: display(font) }}>Thameslink Hajduci</div>
-          <div style={{ display: "flex", fontSize: 180, lineHeight: 0.9, fontFamily: display(font) }}>{m?.played ? `${m.ourGoals}–${m.theirGoals}` : "v"}</div>
+          <div style={{ display: "flex", fontSize: 180, lineHeight: 0.9, fontFamily: display(font) }}>{m && hasScore(m) ? `${m.ourGoals}–${m.theirGoals}` : "v"}</div>
           <div style={{ display: "flex", flex: 1, fontSize: 64, lineHeight: 1, fontFamily: display(font) }}>{opponent}</div>
         </div>
         {m?.played && m.result && <div style={{ display: "flex", justifyContent: "center", marginTop: 20, fontSize: 24, letterSpacing: 6, textTransform: "uppercase", color: tone[m.result] }}>{resultWord(m.result)}</div>}

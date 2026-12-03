@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getData } from "@/lib/data";
-import { chronological, fmtDate, gwLabel } from "@/lib/stats";
+import { isFriendlyMatch, chronological, fmtDate, gwLabel } from "@/lib/stats";
 import { londonToday } from "@/lib/time";
 import { PageHeader } from "@/components/ui";
 import { ScoreForm, type SubmitFixture } from "@/components/score-form";
@@ -68,7 +68,7 @@ export default async function SubmitPage({ searchParams }: { searchParams: Param
     const priorApps = (m: (typeof pool)[number]) => appearanceCounts(levyWindow({ ...m, played: false }, counted).slice(m.countsForRecords ? -9 : -10));
     const toFixture = (m: (typeof pool)[number]): SubmitFixture => ({
       id: m.id, seasonId: m.seasonId, gw: m.gw, opponent: m.opponent, date: m.date, played: m.played, ourGoals: m.ourGoals, theirGoals: m.theirGoals,
-      label: `${fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" })} · ${m.seasonId === "FR" ? "Friendly" : gwLabel(m)} v ${m.opponent}${m.played ? ` (${m.ourGoals}–${m.theirGoals} recorded)` : ""}`,
+      label: `${fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" })} · ${isFriendlyMatch(m) ? `Friendly${m.played ? " (recorded)" : ""}` : `${gwLabel(m)} v ${m.opponent}${m.played ? ` (${m.ourGoals}–${m.theirGoals} recorded)` : ""}`}`,
       lineup: m.lineup.filter((l) => l.played).map((l) => l.player),
       ringers: m.ringers, ringerGoals: m.ringerGoals, ringerAssists: m.ringerAssists,
       expected: expected.get(m.id) ?? [],

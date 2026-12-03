@@ -3,7 +3,7 @@ import Image from "next/image";
 import clsx from "clsx";
 import { ArrowRight, Check, Star } from "lucide-react";
 import type { Match, MatchLite, Player, Result, SeasonSummary } from "@/lib/types";
-import { fmtDate, gwLabel, initials, ppg, scoreline, signed } from "@/lib/stats";
+import { hasScore, isFriendlyMatch, fmtDate, gwLabel, initials, ppg, scoreline, signed } from "@/lib/stats";
 import { slugify } from "@/lib/slug";
 import { CountUp } from "./count-up";
 import { TeamBadge } from "./team-badge";
@@ -205,17 +205,19 @@ const relDay = (date: string | null, today?: string) => {
 export function MatchRow({ m, showSeason = false, today }: { m: Match | MatchLite; showSeason?: boolean; today?: string }) {
   const scorers = m.lineup.filter((l) => l.goals > 0).sort((a, b) => b.goals - a.goals);
   const rel = m.played ? null : relDay(m.date, today);
+  // A friendly has no opponent and no score: the row is its name, its date and whether it has been played.
+  const friendly = isFriendlyMatch(m);
   return (
     <Link href={`/matches/${m.id}`} className="focus-ring group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-ink/[0.035]">
-      {m.played ? <ResultPill result={m.result} size="lg" /> : <span className="pill-round h-9 w-9 bg-ink/[0.04] text-3xs font-semibold text-muted" aria-label={gwLabel(m)}>{m.seasonId === "FR" ? "F" : "GW"}{m.gw}</span>}
+      {m.played && !friendly ? <ResultPill result={m.result} size="lg" /> : <span className="pill-round h-9 w-9 bg-ink/[0.04] text-3xs font-semibold text-muted" aria-label={gwLabel(m)}>{m.seasonId === "FR" ? "F" : "GW"}{m.gw}</span>}
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-x-2">
-          <TeamBadge name={m.opponent} size={20} className="shrink-0" />
-          <span className="min-w-0 truncate font-semibold text-ink" title={m.opponent}>{m.opponent}</span>
-          {m.type && <Tag size="sm" className="shrink-0">{m.type}</Tag>}
+          {!friendly && <TeamBadge name={m.opponent} size={20} className="shrink-0" />}
+          <span className="min-w-0 truncate font-semibold text-ink" title={friendly ? undefined : m.opponent}>{friendly ? gwLabel(m) : m.opponent}</span>
+          {m.type && !friendly && <Tag size="sm" className="shrink-0">{m.type}</Tag>}
         </div>
         <div className="mt-0.5 text-xs leading-4 text-muted">
-          {showSeason && <span className="font-medium text-ink/70">{m.seasonId === "FR" ? "Friendly" : `Season ${m.seasonId.replace(/^S/, "")}`} · </span>}{gwLabel(m)} · <span className="whitespace-nowrap">{fmtDate(m.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}{m.played && m.kickOff && ` · ${m.kickOff}`}</span>
+          {showSeason && m.seasonId !== "FR" && <span className="font-medium text-ink/70">Season {m.seasonId.replace(/^S/, "")} · </span>}{friendly ? (m.seasonId === "FR" ? "Outside the league" : "Friendly") : gwLabel(m)} · <span className="whitespace-nowrap">{fmtDate(m.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}{m.played && m.kickOff && ` · ${m.kickOff}`}</span>
         </div>
         {(scorers.length > 0 || m.motm) && (
           <div className="mt-0.5 hidden truncate text-xs leading-4 text-muted sm:block">
@@ -225,7 +227,7 @@ export function MatchRow({ m, showSeason = false, today }: { m: Match | MatchLit
         )}
       </div>
       {m.played
-        ? <span className="tabular text-right text-2xl font-semibold leading-none tracking-tight text-ink">{m.ourGoals}–{m.theirGoals}</span>
+        ? hasScore(m) ? <span className="tabular text-right text-2xl font-semibold leading-none tracking-tight text-ink">{m.ourGoals}–{m.theirGoals}</span> : <span className="text-right text-sm text-muted">Played</span>
         : <span className="self-start text-right text-sm leading-6 text-muted">{rel ?? m.kickOff ?? "TBC"}{rel && m.kickOff && <span className="mt-0.5 block text-xs leading-4">{m.kickOff}</span>}</span>}
     </Link>
   );

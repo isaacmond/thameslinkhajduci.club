@@ -60,9 +60,9 @@ export default async function SeasonsPage() {
         <article className="card card-pad mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <span className={clsx(mark, "bg-sunken text-ink")}>F</span>
-            <div className="min-w-0"><SectionTitle size="sm" bare sub={`${data.friendlies.matches.length} match${data.friendlies.matches.length === 1 ? "" : "es"} outside the league`}><Link href="/seasons/friendlies" className="focus-ring rounded hover:text-accent">Friendlies</Link></SectionTitle></div>
+            <div className="min-w-0"><SectionTitle size="sm" bare sub={`${data.friendlies.matches.length} match${data.friendlies.matches.length === 1 ? "" : "es"} outside the league, no scores kept`}><Link href="/seasons/friendlies" className="focus-ring rounded hover:text-accent">Friendlies</Link></SectionTitle></div>
           </div>
-          <div className="flex items-center gap-3"><FormStrip matches={[...data.friendlies.matches].filter((m) => m.played).slice(-8)} size="sm" /><Link href="/seasons/friendlies" className={btn("secondary", "xs")}>View <ArrowRight size={14} aria-hidden /></Link></div>
+          <div className="flex items-center gap-3"><span className="text-xs text-muted">{data.friendlies.matches.filter((m) => m.played).length} played</span><Link href="/seasons/friendlies" className={btn("secondary", "xs")}>View <ArrowRight size={14} aria-hidden /></Link></div>
         </article>
       )}
     </div>

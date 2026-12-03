@@ -1,5 +1,5 @@
 import type { ClubData, Match, Season } from "./types";
-import { fixtureLabel, fmtDate, gwLabel, opponentKey, seasonHref } from "./stats";
+import { isFriendlyMatch, fixtureLabel, fmtDate, gwLabel, opponentKey, seasonHref } from "./stats";
 import { londonToday } from "./time";
 import { slugify } from "./slug";
 import { rejectedPhotos } from "./sheet";
@@ -44,10 +44,11 @@ export function sheetHealth(data: ClubData, today: string = londonToday()): Heal
     const at = where(m);
     if (opponentKey(m.opponent) === "forfeit") push("low", `forfeit-name:${m.id}`, `${fixtureLabel(m)}: the opponent is set to "Forfeit"; set the real opponent and mark the fixture as a forfeit.`, href);
     if (!m.played) {
-      if (isGame(m) && m.date && m.date < today) push("medium", `no-score:${m.id}`, `${at}: kicked off but has no score yet.`, href);
+      if (isGame(m) && m.date && m.date < today) push("medium", `no-score:${m.id}`, isFriendlyMatch(m) ? `${at}: in the past but has no line-up yet.` : `${at}: kicked off but has no score yet.`, href);
       continue;
     }
-    if (!isGame(m)) continue;
+    // A friendly has no score to check: it is a line-up and a bill.
+    if (!isGame(m) || isFriendlyMatch(m)) continue;
 
     const og = m.ourGoals ?? 0, tg = m.theirGoals ?? 0;
     const computed = og > tg ? "W" : og < tg ? "L" : "D";

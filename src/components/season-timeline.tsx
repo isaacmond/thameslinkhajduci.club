@@ -1,7 +1,7 @@
 import Link from "next/link";
 import clsx from "clsx";
 import type { Match, Season } from "@/lib/types";
-import { chronological, fmtDate, gwLabel, scoreline } from "@/lib/stats";
+import { hasScore, isFriendlyMatch, chronological, fmtDate, gwLabel, scoreline } from "@/lib/stats";
 import { ScrollToStop } from "./scroll-to-stop";
 import { ROUND } from "./ui";
 
@@ -12,8 +12,8 @@ type Kind = "played" | "next" | "future" | "pending";
 const kindOf = (m: Match, nextId: string | null, today: string): Kind => (m.played ? "played" : m.id === nextId ? "next" : m.date && m.date < today ? "pending" : "future");
 const describe = (m: Match, kind: Kind) => {
   const when = fmtDate(m.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-  const outcome = kind === "played" ? `${scoreline(m)}, ${m.result === "W" ? "win" : m.result === "D" ? "draw" : m.result === "L" ? "loss" : "played"}` : kind === "next" ? "next match" : kind === "pending" ? "result to come" : "to play";
-  return `${gwLabel(m)} v ${m.opponent}, ${when}: ${outcome}${m.type ? ` (${m.type.toLowerCase()})` : ""}`;
+  const outcome = kind === "played" ? (hasScore(m) ? `${scoreline(m)}, ${m.result === "W" ? "win" : m.result === "D" ? "draw" : m.result === "L" ? "loss" : "played"}` : "played") : kind === "next" ? "next match" : kind === "pending" ? "result to come" : "to play";
+  return `${gwLabel(m)}${isFriendlyMatch(m) ? "" : ` v ${m.opponent}`}, ${when}: ${outcome}${m.type ? ` (${m.type.toLowerCase()})` : ""}`;
 };
 
 /** The season at a glance: every fixture in order, results filled in, the next one ringed. Scrolls sideways when it doesn't fit. */
@@ -34,11 +34,11 @@ export function SeasonTimeline({ season, today }: { season: Season; today: strin
                 <span className="eyebrow eyebrow-sm">{gwLabel(m)}</span>
                 <span className={clsx("pill-round relative", ROUND.md,
                   kind === "played" ? `result-${m.result ?? "X"}` : kind === "next" ? "border-accent bg-accent text-paper" : kind === "pending" ? "border-dashed border-ink/25 bg-surface text-muted" : "border-ink/15 bg-surface text-muted")}>
-                  {kind === "played" ? (m.result ?? "·") : kind === "next" ? "•" : ""}
+                  {kind === "played" ? (m.result ?? "✓") : kind === "next" ? "•" : ""}
                   {i < fixtures.length - 1 && <span className="absolute left-[calc(100%+1px)] top-1/2 h-px -translate-y-1/2 bg-ink/12" style={{ width: STEP - STOP }} aria-hidden />}
                 </span>
-                <span className={clsx("tabular text-xs", kind === "played" ? "font-semibold text-ink" : kind === "next" ? "font-semibold text-accent" : "text-muted")}>{kind === "played" ? scoreline(m) : kind === "next" ? "Next" : m.date ? fmtDate(m.date, { day: "numeric", month: "short" }) : "TBC"}</span>
-                <span className="line-clamp-2 min-h-[2lh] w-full whitespace-normal break-words text-2xs leading-tight text-muted transition-colors group-hover:text-ink" title={m.opponent}>{m.opponent}</span>
+                <span className={clsx("tabular text-xs", kind === "played" ? "font-semibold text-ink" : kind === "next" ? "font-semibold text-accent" : "text-muted")}>{kind === "played" ? (hasScore(m) ? scoreline(m) : "Played") : kind === "next" ? "Next" : m.date ? fmtDate(m.date, { day: "numeric", month: "short" }) : "TBC"}</span>
+                <span className="line-clamp-2 min-h-[2lh] w-full whitespace-normal break-words text-2xs leading-tight text-muted transition-colors group-hover:text-ink" title={m.opponent}>{isFriendlyMatch(m) ? fmtDate(m.date, { day: "numeric", month: "short" }) : m.opponent}</span>
               </Link>
             </li>
           );

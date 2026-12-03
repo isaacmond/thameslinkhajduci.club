@@ -19,8 +19,8 @@ export type Count = { player: string; votes: number };
  * forfeits never count for records, so they never get one.
  */
 export function pollEligible(m: { seasonId: string; type: string | null; ourGoals: number | null; theirGoals: number | null }, played: string[]): { ok: true } | { ok: false; reason: string } {
-  if (m.ourGoals === null || m.theirGoals === null) return { ok: false, reason: "no score recorded" };
   if (m.seasonId === "FR" || /friendly/i.test(m.type ?? "")) return { ok: false, reason: "friendlies do not get a vote" };
+  if (m.ourGoals === null || m.theirGoals === null) return { ok: false, reason: "no score recorded" };
   if (/forfeit/i.test(m.type ?? "")) return { ok: false, reason: "forfeits do not get a vote" };
   if (m.type) return { ok: false, reason: `${m.type} games do not count` };
   if (new Set(played).size < 2) return { ok: false, reason: "fewer than two players recorded" };

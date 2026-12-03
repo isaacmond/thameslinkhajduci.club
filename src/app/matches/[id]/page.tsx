@@ -9,7 +9,7 @@ import { getSquad } from "@/lib/writes";
 import { pollSummary } from "@/lib/motm-polls";
 import { fmtCloses } from "@/lib/motm";
 import { ringerCount } from "@/lib/ringers";
-import { assistersFor, chronological, fmtDate, fmtMoney, gwLabel, headToHead, leaderboard, opponentKey, playedMatches, scorersFor, scoreline, seasonHref, seasonPlayers } from "@/lib/stats";
+import { hasScore, isFriendlyMatch, matchTitle, assistersFor, chronological, fmtDate, fmtMoney, gwLabel, headToHead, leaderboard, opponentKey, playedMatches, scorersFor, scoreline, seasonHref, seasonPlayers } from "@/lib/stats";
 import { londonEpoch, londonToday } from "@/lib/time";
 import { matchVerdict, resultWord } from "@/lib/captions";
 import { Breadcrumb, Crest, LeaderList, MotmStar, Panel, PlayerLink, ResultPill, StatStrip, Tag } from "@/components/ui";
@@ -32,7 +32,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const data = await getData();
   const m = data.matches.find((x) => x.id === id);
   if (!m) notFound();
-  const title = m.played ? `Hajduci ${m.ourGoals}–${m.theirGoals} ${m.opponent}` : `Hajduci v ${m.opponent}`;
+  const title = matchTitle(m);
   return { title, description: `${m.seasonId === "FR" ? "Friendly" : `Season ${m.seasonNumber}, ${gwLabel(m)}`} · ${fmtDate(m.date)}${m.motm ? ` · Man of the match ${m.motm}` : ""}` };
 }
 
@@ -59,6 +59,8 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
   const scorerNames = [...scorers.map((s) => `${s.player}${s.goals > 1 ? ` (${s.goals})` : ""}`), ...(m.ringerGoals ? [`${m.ringers === 1 ? "Ringer" : "Ringers"}${m.ringerGoals > 1 ? ` (${m.ringerGoals})` : ""}`] : [])];
   const assistNames = [...assisters.map((s) => `${s.player}${s.assists > 1 ? ` (${s.assists})` : ""}`), ...(m.ringerAssists ? [`${m.ringers === 1 ? "Ringer" : "Ringers"}${m.ringerAssists > 1 ? ` (${m.ringerAssists})` : ""}`] : [])];
   const isForfeit = /forfeit/i.test(m.type ?? "") || /^forfeit$/i.test(m.opponent);
+  // A friendly has no opponent and no score: the page is its date, who played and the pitch bill.
+  const friendly = isFriendlyMatch(m);
   const opponentLabel = /^forfeit$/i.test(m.opponent) ? "Nobody (forfeit)" : m.opponent;
   const kickoff = m.date && m.kickOff ? londonEpoch(m.date, m.kickOff) : null;
   const seasonCounted = chronological(playedMatches(season.matches));
@@ -67,14 +69,14 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
   // A forecast only makes sense before kick-off: an old fixture that never got a score would otherwise be "predicted" from games played after it.
   const sponsor = sponsorFor(m.id);
   const today = londonToday();
-  const showPreview = !m.played && !isForfeit && (!m.date || m.date >= today);
+  const showPreview = !m.played && !isForfeit && !friendly && (!m.date || m.date >= today);
   // The who's-in poll: for this game while it is still ahead, otherwise for the next one still to be played in the same competition.
   const upcoming = (x: typeof m) => !x.played && !/forfeit|cancel/i.test(x.type ?? "") && (!x.date || x.date >= today);
   const pollFor = upcoming(m) ? m : chronological(season.matches).find((x) => upcoming(x) && (x.date ?? "9999") >= (m.date ?? "")) ?? null;
-  const squad = showPreview && dbConfigured() ? await getSquad(m.id).catch(() => null) : null;
+  const squad = (showPreview || (friendly && !m.played)) && dbConfigured() ? await getSquad(m.id).catch(() => null) : null;
   // The man-of-the-match vote: open (how many ballots are in) or decided (the count). Only league results have one.
   const poll = m.played && !isForfeit && m.countsForRecords && dbConfigured() ? await pollSummary(m.id).catch(() => null) : null;
-  const shareText = m.played ? `Thameslink Hajduci ${m.ourGoals}–${m.theirGoals} ${opponentLabel}${m.motm ? ` · Man of the match ${m.motm}` : ""}` : `Thameslink Hajduci v ${m.opponent} · ${fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" })} ${m.kickOff ?? ""}`;
+  const shareText = friendly ? `Thameslink Hajduci friendly · ${fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" })}${m.kickOff ? ` ${m.kickOff}` : ""}` : m.played ? `Thameslink Hajduci ${m.ourGoals}–${m.theirGoals} ${opponentLabel}${m.motm ? ` · Man of the match ${m.motm}` : ""}` : `Thameslink Hajduci v ${m.opponent} · ${fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" })} ${m.kickOff ?? ""}`;
 
   return (
     <PageTransition>
@@ -87,8 +89,15 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
             <span className="eyebrow">{season.id === "FR" ? "Friendly" : `Season ${season.number} · ${gwLabel(m)}`}</span>
             <span>{fmtDate(m.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}{m.kickOff && ` · ${m.kickOff}`}</span>
             <span className="inline-flex items-center gap-1"><MapPin size={12} className="shrink-0" aria-hidden />{season.venueUrl ? <a href={season.venueUrl} target="_blank" rel="noopener noreferrer" className="link">{season.venue}</a> : season.venue}</span>
-            {m.type && <Tag>{m.type}</Tag>}
+            {m.type && !(friendly && season.id === "FR") && <Tag>{m.type}</Tag>}
           </p>
+          {friendly ? (
+          <h1 className="mt-8 flex flex-col items-center gap-3 text-center text-ink">
+            <Crest size={64} className="h-12 w-12 shrink-0 sm:h-16 sm:w-16" />
+            <span className="display text-4xl leading-tight sm:text-6xl">Friendly</span>
+            {m.played && <span className="eyebrow">Played</span>}
+          </h1>
+          ) : (
           <h1 className="mt-8 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3 sm:items-center text-ink sm:gap-8">
             <span className="flex min-w-0 flex-col items-center gap-3 text-center sm:flex-row-reverse sm:justify-start sm:text-right">
               <Crest size={64} className="h-12 w-12 shrink-0 sm:h-16 sm:w-16" />
@@ -103,6 +112,7 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
               <span className="display min-w-0 break-words text-xl leading-tight [text-wrap:balance] sm:text-4xl">{opponentLabel}</span>
             </span>
           </h1>
+          )}
           {!m.played && kickoff && <p className="mt-8 text-center"><span className="eyebrow block">Kick-off in</span><Countdown target={kickoff} className="tabular mt-1 text-4xl font-semibold tracking-tight text-ink" /></p>}
           {(m.comment || verdict) && <p className="display mx-auto mt-8 max-w-2xl text-center text-xl italic leading-snug text-ink/85 sm:text-2xl">{m.comment ? <>“{m.comment}”</> : verdict}</p>}
         </div>
@@ -116,7 +126,7 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <ShareButton title={shareText} text={shareText} image={`/matches/${m.id}/opengraph-image`} filename={`hajduci-${m.id}.png`} />
-          <Link href={`/submit?match=${m.id}`} className={btn("secondary", "xs")}>{isForfeit && m.played ? "Edit the forfeit" : m.played ? "Edit the result" : "Add the result"}</Link>
+          <Link href={`/submit?match=${m.id}`} className={btn("secondary", "xs")}>{friendly ? (m.played ? "Edit the friendly" : "Record who played") : isForfeit && m.played ? "Edit the forfeit" : m.played ? "Edit the result" : "Add the result"}</Link>
           {pollFor && <PollButton fixture={pollFor} label={pollFor.id === m.id ? "Ask who's playing" : `Ask who's playing ${gwLabel(pollFor)}`} />}
         </div>
         </div>
@@ -138,28 +148,28 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
               <div className="card-x pb-(--card-px)">
                 <p className="eyebrow mb-3">Most appearances this season</p>
                 <LeaderList items={usual} color="bg-ink" />
-                <p className="mt-4 text-xs text-muted"><Link href={`/submit?match=${m.id}`} className="link">Add the result</Link> once it&apos;s played.</p>
+                <p className="mt-4 text-xs text-muted"><Link href={`/submit?match=${m.id}`} className="link">{friendly ? "Record who played" : "Add the result"}</Link> once it&apos;s played.</p>
               </div>
             )}
             {(lineup.length > 0 || m.ringers > 0) && (
               <div className="scroll-x overflow-x-auto">
                 <table className="stats">
-                  <thead><tr><th>Player</th><th className="num">Goals</th><th className="num">Assists</th><th className="hidden whitespace-nowrap text-right sm:table-cell"><span className="sr-only">Man of the match</span></th></tr></thead>
+                  <thead><tr><th>Player</th>{!friendly && <><th className="num">Goals</th><th className="num">Assists</th><th className="hidden whitespace-nowrap text-right sm:table-cell"><span className="sr-only">Man of the match</span></th></>}</tr></thead>
                   <tbody>
                     {lineup.map((l) => (
                       <tr key={l.player}>
                         <td><span className="inline-flex max-w-full items-center gap-2 align-middle"><PlayerLink name={l.player} player={byName.get(l.player)} avatar />{m.motm === l.player && <MotmStar className="sm:hidden" label="Man of the match" />}</span></td>
-                        <td className={clsx("num font-semibold", l.goals > 0 ? "text-ink" : "text-muted/70")}>{l.goals || "·"}</td>
+                        {!friendly && <><td className={clsx("num font-semibold", l.goals > 0 ? "text-ink" : "text-muted/70")}>{l.goals || "·"}</td>
                         <td className={clsx("num font-semibold", l.assists > 0 ? "text-ink" : "text-muted/70")}>{l.assists || "·"}</td>
-                        <td className="hidden text-right text-xs text-gold sm:table-cell">{m.motm === l.player && <span className="inline-flex items-center gap-1"><MotmStar />Man of the match</span>}</td>
+                        <td className="hidden text-right text-xs text-gold sm:table-cell">{m.motm === l.player && <span className="inline-flex items-center gap-1"><MotmStar />Man of the match</span>}</td></>}
                       </tr>
                     ))}
                     {ringersLabel && (
                       <tr>
                         <td><span className="inline-flex items-center gap-2 align-middle text-muted"><span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink/5 text-xs font-semibold" aria-hidden>{m.ringers}</span>{ringersLabel}</span></td>
-                        <td className={clsx("num font-semibold", m.ringerGoals > 0 ? "text-ink" : "text-muted/70")}>{m.ringerGoals || "·"}</td>
+                        {!friendly && <><td className={clsx("num font-semibold", m.ringerGoals > 0 ? "text-ink" : "text-muted/70")}>{m.ringerGoals || "·"}</td>
                         <td className={clsx("num font-semibold", m.ringerAssists > 0 ? "text-ink" : "text-muted/70")}>{m.ringerAssists || "·"}</td>
-                        <td className="hidden sm:table-cell"></td>
+                        <td className="hidden sm:table-cell"></td></>}
                       </tr>
                     )}
                     {ghosts.map((l) => <tr key={l.player} className="opacity-70"><td><PlayerLink name={l.player} player={byName.get(l.player)} avatar /> <span className="text-xs text-muted">(no appearance recorded)</span></td><td className="num font-semibold">{l.goals || "·"}</td><td className="num font-semibold">{l.assists || "·"}</td><td className="hidden sm:table-cell"></td></tr>)}
@@ -174,7 +184,7 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
           <Panel id="expected-squad" title="Expected squad" sub={`${squad.players.length} players named`}>
             <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">{squad.players.map((p) => <li key={p} className={wellRow}><PlayerLink name={p} player={byName.get(p)} avatar className="min-w-0 truncate text-sm" /></li>)}</ul>
             {squad.note && <p className="mt-4 border-l-2 border-accent pl-3 text-sm text-ink/90">{squad.note}</p>}
-            <p className="mt-4 text-xs text-muted">When you <Link href={`/submit?match=${m.id}`} className="link">add the result</Link>, this squad is ticked for you.</p>
+            <p className="mt-4 text-xs text-muted">When you <Link href={`/submit?match=${m.id}`} className="link">{friendly ? "record who played" : "add the result"}</Link>, this squad is ticked for you.</p>
           </Panel>
         ) : null;
         const h2hCard = showH2h && h2h ? (
@@ -189,13 +199,13 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
           </Panel>
         ) : null;
         if (m.played || !showPreview) {
-          const side = [m.played && (
+          const side = [m.played && (!friendly || (m.billed && m.matchCost > 0) || m.levy) && (
             <Panel key="summary" title="Summary">
               <dl className="space-y-3 text-sm">
-                {isForfeit ? <div><dt className="eyebrow">Forfeit</dt><dd className="mt-1 text-ink">Awarded {m.ourGoals}–{m.theirGoals}. The pitch was still paid for.</dd></div> : (
+                {friendly ? null : isForfeit ? <div><dt className="eyebrow">Forfeit</dt><dd className="mt-1 text-ink">Awarded {m.ourGoals}–{m.theirGoals}. The pitch was still paid for.</dd></div> : (
                 <div><dt className="eyebrow">Scorers</dt><dd className="mt-1 text-ink">{scorerNames.length ? scorerNames.join(", ") : (m.ourGoals ?? 0) > 0 ? "Not recorded" : "None"}</dd></div>
                 )}
-                {!isForfeit && <div><dt className="eyebrow">Assists</dt><dd className="mt-1 text-ink">{assistNames.length ? assistNames.join(", ") : "None recorded"}</dd></div>}
+                {!isForfeit && !friendly && <div><dt className="eyebrow">Assists</dt><dd className="mt-1 text-ink">{assistNames.length ? assistNames.join(", ") : "None recorded"}</dd></div>}
                 {m.billed && m.matchCost > 0 && (
                   <div>
                     <dt className="eyebrow">Pitch fees</dt>
@@ -228,7 +238,7 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
           ), h2hCard].filter(Boolean);
           return (
             <section className="grid grid-cols-1 gap-6 lg:grid-cols-5">
-              <div className={clsx(side.length ? "lg:col-span-3" : "lg:col-span-5", "lg:[&>*]:h-full")}>{lineupCard}</div>
+              <div className={clsx(side.length ? "lg:col-span-3" : "lg:col-span-5", "lg:[&>*]:h-full")}>{!m.played && squadCard ? squadCard : lineupCard}</div>
               {side.length > 0 && <div className="lg:col-span-2 space-y-6 lg:flex lg:flex-col lg:space-y-0 lg:gap-6 lg:[&>*:last-child]:flex-1">{side}</div>}
             </section>
           );
@@ -243,8 +253,8 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
       })()}
 
       <nav className="grid grid-cols-2 gap-3" aria-label="Adjacent matches">
-        {prev ? <Link href={`/matches/${prev.id}`} className="focus-ring card card-link flex min-w-0 items-center gap-2 p-3 sm:gap-3 sm:p-4"><ChevronLeft className="shrink-0 text-muted" aria-hidden /><span className="min-w-0"><span className="eyebrow block">Previous</span><span className="block truncate text-sm text-ink"><span className="hidden sm:inline">{scoreline(prev)} v </span>{prev.opponent}</span><span className="block text-xs text-muted">{fmtDate(prev.date)}</span></span></Link> : <span />}
-        {next ? <Link href={`/matches/${next.id}`} className="focus-ring card card-link flex min-w-0 items-center justify-end gap-2 p-3 text-right sm:gap-3 sm:p-4"><span className="min-w-0"><span className="eyebrow block">Next</span><span className="block truncate text-sm text-ink"><span className="hidden sm:inline">{next.played ? `${scoreline(next)} v ` : ""}</span>{next.opponent}</span><span className="block text-xs text-muted">{fmtDate(next.date)}</span></span><ChevronRight className="shrink-0 text-muted" aria-hidden /></Link> : <span />}
+        {prev ? <Link href={`/matches/${prev.id}`} className="focus-ring card card-link flex min-w-0 items-center gap-2 p-3 sm:gap-3 sm:p-4"><ChevronLeft className="shrink-0 text-muted" aria-hidden /><span className="min-w-0"><span className="eyebrow block">Previous</span><span className="block truncate text-sm text-ink">{hasScore(prev) && <span className="hidden sm:inline">{scoreline(prev)} v </span>}{prev.opponent}</span><span className="block text-xs text-muted">{fmtDate(prev.date)}</span></span></Link> : <span />}
+        {next ? <Link href={`/matches/${next.id}`} className="focus-ring card card-link flex min-w-0 items-center justify-end gap-2 p-3 text-right sm:gap-3 sm:p-4"><span className="min-w-0"><span className="eyebrow block">Next</span><span className="block truncate text-sm text-ink"><span className="hidden sm:inline">{next.played && hasScore(next) ? `${scoreline(next)} v ` : ""}</span>{next.opponent}</span><span className="block text-xs text-muted">{fmtDate(next.date)}</span></span><ChevronRight className="shrink-0 text-muted" aria-hidden /></Link> : <span />}
       </nav>
     </div>
     </PageTransition>

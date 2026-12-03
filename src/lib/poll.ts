@@ -23,7 +23,7 @@ export function pollDay(iso: string | null): string | null {
 /** The poll question. Time and date are left out when the fixture does not have them yet. */
 export function pollQuestion(f: PollFixture): string {
   const when = [f.kickOff, pollDay(f.date)].filter(Boolean).join(", ");
-  return `Thameslink Hajduci v ${f.opponent}${when ? ` - ${when}` : ""}`;
+  return `Thameslink Hajduci ${f.opponent === "Friendly" ? "friendly" : `v ${f.opponent}`}${when ? ` - ${when}` : ""}`;
 }
 /** A plain message for chats where a poll is not wanted: the question and the two answers on their own lines. */
 export function pollMessage(f: PollFixture): string {

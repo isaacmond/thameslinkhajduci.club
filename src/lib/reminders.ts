@@ -5,6 +5,7 @@ import { getSquad, markReminded } from "./writes";
 import type { ClubData } from "./types";
 import { REMINDER_FROM, renderReminder } from "./reminder-email";
 import { log } from "./log";
+import { isFriendlyMatch } from "./stats";
 
 /**
  * The day-before email to everyone on a fixture's team sheet. Sent by the daily cron (/api/cron/reminders) for tomorrow's
@@ -19,6 +20,7 @@ export async function sendSquadReminders(matchId: string): Promise<ReminderResul
   const [data, squad, members] = await Promise.all([getData(), getSquad(matchId), knownMembers()]);
   const m = data.matches.find((x) => x.id === matchId);
   if (!m) return { sent: [], noEmail: [], failed: [], skipped: `No fixture ${matchId}` };
+  if (isFriendlyMatch(m)) return { sent: [], noEmail: [], failed: [], skipped: "Friendlies send no emails" };
   if (!squad || squad.players.length === 0) return { sent: [], noEmail: [], failed: [], skipped: "No team sheet for that fixture yet" };
   const emailsOf = (player: string) => members.find((x) => x.player.toLowerCase() === player.toLowerCase())?.emails ?? [];
   const resend = new Resend(key);
@@ -47,6 +49,7 @@ export async function sendReminderPreview(matchId: string, to: string, as: strin
   const d = data ?? (await getData());
   const m = d.matches.find((x) => x.id === matchId);
   if (!m) return { ok: false, message: `No fixture ${matchId}` };
+  if (isFriendlyMatch(m)) return { ok: false, message: "Friendlies send no emails, so there is no reminder to preview." };
   const saved = await getSquad(matchId).catch(() => null);
   const current = d.seasons.find((s) => s.isCurrent) ?? d.seasons.at(-1);
   const sample = [as, ...(current?.players ?? []).filter((p) => p !== as)].slice(0, 7);

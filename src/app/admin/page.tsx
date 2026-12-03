@@ -7,7 +7,7 @@ import { authEnabled, knownMembers, resolveMember } from "@/lib/auth";
 import { dbConfigured } from "@/lib/db";
 import { getData } from "@/lib/data";
 import { listSquads, pendingSubmissions } from "@/lib/writes";
-import { billLine, forfeitBill } from "@/lib/submissions";
+import { isFriendly, billLine, forfeitBill } from "@/lib/submissions";
 import { fixtureLabel, fmtDate, fmtMoney } from "@/lib/stats";
 import { londonToday } from "@/lib/time";
 import { PageHeader, SectionTitle } from "@/components/ui";
@@ -27,7 +27,7 @@ export const metadata: Metadata = { title: "Admin", robots: { index: false, foll
 const detailLines = (kind: string, p: Record<string, unknown>): string[] => {
   const list = (o: unknown) => Object.entries((o ?? {}) as Record<string, number>).map(([n, c]) => `${n}${c > 1 ? ` ×${c}` : ""}`).join(", ");
   if (kind === "score" && p.forfeit === true) return [`Forfeit, awarded ${p.ours}–${p.theirs}. ${forfeitBill(Array.isArray(p.played) ? (p.played as string[]) : [], undefined)}`, p.comment ? `Note: ${p.comment}` : ""].filter(Boolean);
-  if (kind === "score") return [p.scorers && Object.keys(p.scorers as object).length ? `Scorers: ${list(p.scorers)}` : "", p.assists && Object.keys(p.assists as object).length ? `Assists: ${list(p.assists)}` : "", p.motm ? `Man of the match: ${p.motm}` : "", Array.isArray(p.played) ? `Played: ${(p.played as string[]).join(", ")}` : "", typeof p.matchCost === "number" && p.matchCost > 0 ? `Pitch: ${fmtMoney(p.matchCost)}${p.paidBy ? `, paid by ${p.paidBy}` : ""}` : "", typeof p.matchCost === "number" ? billLine(Array.isArray(p.billed) ? (p.billed as string[]) : [], p.matchCost) : "", p.friendly ? "A new friendly: it is added to the fixture list when you record this." : "", p.comment ? `Note: ${p.comment}` : ""].filter(Boolean);
+  if (kind === "score") return [p.scorers && Object.keys(p.scorers as object).length ? `Scorers: ${list(p.scorers)}` : "", p.assists && Object.keys(p.assists as object).length ? `Assists: ${list(p.assists)}` : "", p.motm ? `Man of the match: ${p.motm}` : "", Array.isArray(p.played) ? `Played: ${(p.played as string[]).join(", ")}` : "", typeof p.matchCost === "number" && p.matchCost > 0 ? `Pitch: ${fmtMoney(p.matchCost)}${p.paidBy ? `, paid by ${p.paidBy}` : ""}` : "", typeof p.matchCost === "number" ? billLine(Array.isArray(p.billed) ? (p.billed as string[]) : [], p.matchCost) : "", p.friendly ? "A new friendly: it is added to the fixture list when you approve this." : "", p.comment ? `Note: ${p.comment}` : ""].filter(Boolean);
   if (kind === "payment") return [p.note ? `Reference: ${p.note}` : ""].filter(Boolean);
   return [p.nickname ? `Nickname: ${p.nickname}` : "", Array.isArray(p.positions) && (p.positions as string[]).length ? `Position: ${(p.positions as string[]).join("/")}` : "", p.photo ? `Photo: ${p.photo}` : ""].filter(Boolean);
 };
@@ -52,7 +52,7 @@ export default async function AdminPage() {
   const seasons = [...data.seasons, ...(data.friendlies ? [data.friendlies] : [])].map((s) => ({ id: s.id, number: s.number, title: s.title, venue: s.venue, venueUrl: s.venueUrl, period: s.period, pitchCost: (() => { const c = s.matches.map((m) => m.matchCost).filter((x) => x > 0); return c.length ? c.sort((a, b) => a - b)[Math.floor(c.length / 2)] : null; })(), paidBy: data.money.paidBy[s.id] ?? s.summary.paidBy ?? null, seasonCost: s.summary.seasonCost, fixtures: s.matches.length, isCurrent: s.isCurrent }));
   const today = londonToday();
   const upcoming = data.matches.filter((m) => !m.played && (!m.date || m.date >= today) && !/forfeit|cancel/i.test(m.type ?? "")).sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999")).slice(0, 8)
-    .map((m) => ({ id: m.id, date: m.date, label: `${fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" })}${m.kickOff ? ` ${m.kickOff}` : ""} · ${fixtureLabel(m)} v ${m.opponent}` }));
+    .map((m) => ({ id: m.id, date: m.date, label: `${fmtDate(m.date, { weekday: "short", day: "numeric", month: "short" })}${m.kickOff ? ` ${m.kickOff}` : ""} · ${fixtureLabel(m)}${isFriendly(m) ? "" : ` v ${m.opponent}`}`, friendly: isFriendly(m) }));
   const emailed = new Set(members.filter((m) => m.emails.length).map((m) => m.player.toLowerCase()));
   const squadRoster = roster.map((name) => ({ name, shirt: data.players.find((p) => p.name === name)?.extra.shirt ?? null, hasEmail: emailed.has(name.toLowerCase()) }));
   const squads = Object.fromEntries(squadRows.map((s) => [s.matchId, { players: s.players, note: s.note, remindedAt: s.remindedAt ? s.remindedAt.toISOString() : null }]));

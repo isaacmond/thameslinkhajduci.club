@@ -6,7 +6,7 @@ import { londonToday } from "@/lib/time";
 import { emailSubmission } from "@/lib/notify";
 import { log } from "@/lib/log";
 import { currentMember } from "@/lib/auth";
-import { queueSubmission, type NewFriendly } from "@/lib/writes";
+import { FRIENDLY_OPPONENT, queueSubmission, type NewFriendly } from "@/lib/writes";
 import { applyChange } from "@/lib/apply";
 import { afterScoreRecorded, markBallotsSent, sendHeldBallots, type HeldBallot, type OpenResult } from "@/lib/motm-polls";
 import { buildPaymentMessage, buildPlayerMessage, buildScoreMessage, clean, isFriendly, NEW_FRIENDLY, originAllowed, validateBill, validateFriendly, validatePayment, validatePlayer, validateScore, type Bill, type Built, type Kind, type Rejected } from "@/lib/submissions";
@@ -43,25 +43,25 @@ const fullRoster = (data: ClubData) => [...new Set([...data.players.map((p) => p
 function buildScore(body: Body, data: ClubData): Built | Rejected {
   const when = (date: string | null) => fmtDate(date, { weekday: "short", day: "numeric", month: "short" });
   const everyone = fullRoster(data);
-  // A friendly that is not on the fixture list yet: it is added with its result. The same date and opponent sent again is a correction to the one already there.
+  // A friendly that is not on the fixture list yet: it is added with its line-up. The same date sent again is a correction to the one already there.
   if (body.match === NEW_FRIENDLY) {
     const f = validateFriendly(body, londonToday());
     if (!f.ok) return { error: f.error };
     const friendlies = data.friendlies?.matches ?? [];
-    const existing = friendlies.find((x) => x.date === f.value.date && x.opponent.trim().toLowerCase() === f.value.opponent.toLowerCase());
-    const v = validateScore(body, (n) => everyone.includes(n));
+    const existing = friendlies.find((x) => x.date === f.value.date);
+    const v = validateScore(body, (n) => everyone.includes(n), { friendly: true });
     if (!v.ok) return { error: v.error };
     const bill = validateBill(body, everyone);
     if (!bill.ok) return { error: bill.error };
     const friendly: NewFriendly | null = existing ? null : f.value;
-    const fixture = existing ?? { id: "", seasonId: "FR", gw: Math.max(0, ...friendlies.map((x) => x.gw)) + 1, opponent: f.value.opponent, date: f.value.date, played: false };
+    const fixture = existing ?? { id: "", seasonId: "FR", gw: Math.max(0, ...friendlies.map((x) => x.gw)) + 1, opponent: FRIENDLY_OPPONENT, date: f.value.date, played: false };
     return buildScoreMessage(v.value, fixture, when(f.value.date), null, { bill: bill.value, friendly });
   }
   const m = data.matches.find((x) => x.id === body.match);
   if (!m) return { error: "Pick a fixture from the list." };
   const roster = new Set(data.players.map((p) => p.name));
   const seasonRoster = new Set((m.seasonId === "FR" ? data.friendlies : data.seasons.find((s) => s.id === m.seasonId))?.players ?? []);
-  const v = validateScore(body, (n) => roster.has(n) || seasonRoster.has(n));
+  const v = validateScore(body, (n) => roster.has(n) || seasonRoster.has(n), { friendly: isFriendly(m) });
   if (!v.ok) return { error: v.error };
   // A friendly's bill is set by hand: the pitch cost, who shares it and who paid. A request without one leaves the fixture's bill as it is.
   let bill: Bill | null = null;
@@ -70,7 +70,7 @@ function buildScore(body: Body, data: ClubData): Built | Rejected {
     if (!b.ok) return { error: b.error };
     bill = b.value;
   }
-  if (bill) return buildScoreMessage(v.value, m, when(m.date), null, { bill });
+  if (bill || isFriendly(m)) return buildScoreMessage(v.value, m, when(m.date), null, { bill });
   // Ringers: say up front whose pitch money this lands on, worked out the way the records will once the score is in.
   let levy: string | null = null;
   if (v.value.ringers && m.matchCost > 0) {
@@ -116,11 +116,15 @@ export async function POST(req: Request) {
   const built = kind === "score" ? buildScore(body, data) : kind === "payment" ? buildPayment(body, data) : buildPlayer(body, data);
   if ("error" in built) return NextResponse.json({ ok: false, error: built.error }, { status: 400 });
 
+  // A friendly sends no emails at all: no note to the admin, no man-of-the-match ballots. (A chat webhook, when one is set, still gets the message.)
+  const friendly = kind === "score" && (body.match === NEW_FRIENDLY || isFriendly(data.matches.find((x) => x.id === body.match)));
+  const hook = process.env.SCORE_WEBHOOK_URL;
+  const wantsNotify = !friendly || Boolean(hook);
   // Decide up front whether the admin's email is going out: a ballot for the admin's own address can then ride inside it instead of being a second message.
-  const canNotify = notifyBudgetOk();
-  if (!canNotify) log("submit.notify.budget", { kind, ip });
+  const canNotify = wantsNotify && notifyBudgetOk();
+  if (wantsNotify && !canNotify) log("submit.notify.budget", { kind, ip });
   const adminTo = (process.env.SCORE_TO_EMAIL ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  const willEmail = canNotify && Boolean(process.env.RESEND_API_KEY) && adminTo.length > 0;
+  const willEmail = !friendly && canNotify && Boolean(process.env.RESEND_API_KEY) && adminTo.length > 0;
 
   let applied = false, queued = false, queueId: number | null = null, applyError: string | null = null, motm: string | null = null;
   let held: HeldBallot[] = [], pollResult: OpenResult | null = null, matchId: string | null = null;
@@ -129,7 +133,7 @@ export async function POST(req: Request) {
       if (member) {
         matchId = await applyChange(built, `${member.member.player} <${member.email}>`); applied = true; log("submit.applied", { kind, player: member.member.player });
         // A league result opens the man-of-the-match vote: everyone who played gets a ballot by email. Best effort: the score is in whatever happens here.
-        if (kind === "score" && matchId) {
+        if (kind === "score" && matchId && !friendly) {
           try {
             const r = await afterScoreRecorded(matchId, member.member.player, undefined, willEmail ? adminTo : []);
             motm = r.message; held = r.sent.held; pollResult = r.result;
@@ -149,10 +153,9 @@ export async function POST(req: Request) {
   const subject = (applied ? built.subject.replace(/^([^:]+):/, "$1 recorded:") : queued ? built.subject.replace(/^([^:]+):/, "$1 to approve:") : built.subject) + (held.length ? " · your man of the match ballot inside" : "");
   const extra = held.length ? { title: held.length === 1 ? `Your man-of-the-match ballot, ${held[0].player.split(" ")[0]}` : "Man-of-the-match ballots", html: held.map((h) => h.body.html).join('<hr style="margin:22px 0;border:0;border-top:1px solid rgba(23,34,27,.12)">'), text: held.map((h) => h.body.text).join("\n\n") } : undefined;
 
-  const hook = process.env.SCORE_WEBHOOK_URL;
   const [emailed, hooked] = canNotify
     ? await Promise.all([
-        emailSubmission({ subject, text, summary: built.summary, submittedBy, kind, applied, queued, extra }),
+        friendly ? Promise.resolve(false) : emailSubmission({ subject, text, summary: built.summary, submittedBy, kind, applied, queued, extra }),
         hook ? fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, content: text.slice(0, 1900) }) }).then((r) => r.ok).catch(() => false) : Promise.resolve(false),
       ])
     : [false, false]; // over budget: the submitter still gets the text to copy or share, the admin just is not pinged
@@ -161,5 +164,5 @@ export async function POST(req: Request) {
     if (emailed) await markBallotsSent(held.map((h) => h.token)).catch((err) => console.error("motm mark:", err));
     else { const r = await sendHeldBallots(pollResult, held).catch(() => null); log("motm.held.fallback", { sent: r?.sent.length ?? 0, failed: r?.failed.length ?? held.length }); }
   }
-  return NextResponse.json({ ok: true, kind, sent: emailed || hooked, emailed, applied, appliedBy: applied ? member!.member.player : null, queued, applyError, throttled: !canNotify, motm, matchId, summary: built.summary, text });
+  return NextResponse.json({ ok: true, kind, sent: emailed || hooked, emailed, applied, appliedBy: applied ? member!.member.player : null, queued, applyError, throttled: wantsNotify && !canNotify, motm, matchId, summary: built.summary, text });
 }
